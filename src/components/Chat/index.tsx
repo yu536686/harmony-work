@@ -24,7 +24,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { RootState, chatActions, sessionsActions, skillsActions, ToolStep, StreamingState, PlanTodoItem, ContextUsageSnapshot } from "../../store";
 import { artifactsApi, chatApi, journalApi, sessionsApi, gatewayApi, koiApi, AgentEventType, ChannelInfo, type ChatMessage, type SessionArtifact, type JournalChange, type KoiWithStats } from "../../services/tauri";
-import { skillsApi, type Skill } from "../../services/tauri";
+import { openPath, skillsApi, type Skill } from "../../services/tauri";
 import { ideApi } from "../../services/tauri/ide";
 import { buildAttachmentFromBlob, buildAttachmentFromPath, isImageFilename, type PendingAttachmentItem } from "./composerUtils";
 import type { Settings } from "../../services/tauri";
@@ -33,6 +33,7 @@ import { messageImageSrc, safeMessageUrl } from "../../utils/messageImage";
 import remarkGfm from "remark-gfm";
 import InteractiveCard from "./InteractiveCard";
 import ExecutionTimeline from "./ExecutionTimeline";
+import ConversationContextMenu, { type ConversationMenuAction } from "./ConversationContextMenu";
 import WorkbenchPanel, { type WorkbenchBrowserTarget } from "./WorkbenchPanel";
 import MessageAttachments from "./MessageAttachments";
 import { mainChatCapability } from "../../utils/providerCapabilities";
@@ -60,7 +61,6 @@ import {
   pickMainChatActiveSession,
 } from "../../utils/session";
 import { composerSelectableSkills } from "../../utils/skills";
-import { PRODUCT_BRAND } from "../../branding";
 import {
   buildChatProjects,
   isLegacyInternalProjectPath,
@@ -452,6 +452,7 @@ export type ChatNavigateTab = (
 ) => void;
 
 interface ChatProps {
+  displayName?: string | null;
   onNavigateTab?: ChatNavigateTab;
   sidebarHost?: HTMLElement | null;
   sidebarCollapsed?: boolean;
@@ -495,7 +496,7 @@ function readProjectDirectories(): string[] {
   }
 }
 
-export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = false, onFocusChat, newChatRequest = 0 }: ChatProps = {}) {
+export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarCollapsed = false, onFocusChat, newChatRequest = 0 }: ChatProps = {}) {
   const { t } = useTranslation();
   const dispatch = useDispatch();
   const { sessions, activeSessionId, pendingMainChatNav } = useSelector((s: RootState) => s.sessions);
@@ -803,6 +804,21 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesAreaRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
+  const firstSendTop = useRef<number | undefined>(undefined);
+  const creatingFirstSession = useRef(false);
+  useLayoutEffect(() => {
+    if (isDraft || firstSendTop.current === undefined) return;
+    const previousTop = firstSendTop.current;
+    firstSendTop.current = undefined;
+    const composer = composerRef.current;
+    if (!composer?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const offset = previousTop - composer.getBoundingClientRect().top;
+    const animation = composer.animate(
+      [{ translate: `0 ${offset}px` }, { translate: "0 0" }],
+      { duration: 320, easing: "cubic-bezier(.2,.75,.25,1)" },
+    );
+    return () => animation.cancel();
+  }, [isDraft]);
   const unlistenRef = useRef<UnlistenFn | null>(null);
   const artifactsUnlistenRef = useRef<UnlistenFn | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1057,6 +1073,45 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
     }));
     setWorkbenchOpenBySession((current) => ({ ...current, [displaySessionId]: true }));
   }, [displaySessionId]);
+  const [conversationMenu, setConversationMenu] = useState<{
+    x: number; y: number; actions: ConversationMenuAction[];
+  } | null>(null);
+  const closeConversationMenu = useCallback(() => setConversationMenu(null), []);
+  useEffect(closeConversationMenu, [displaySessionId, closeConversationMenu]);
+
+  function showConversationMenu(event: React.MouseEvent<HTMLElement>, content: string) {
+    if (!(event.target instanceof Element)) return;
+    const target = event.target.closest<HTMLElement>("[data-conversation-file], a[href]");
+    const file = target?.dataset.conversationFile;
+    const href = target?.getAttribute("href");
+    const url = href && /^https?:\/\//i.test(href) ? href : undefined;
+    const selection = window.getSelection();
+    const selectedText = selection?.anchorNode && selection.focusNode
+      && event.currentTarget.contains(selection.anchorNode)
+      && event.currentTarget.contains(selection.focusNode) ? selection.toString().trim() : "";
+    const value = file || url || selectedText || stripSendMarkers(content).trim();
+    if (!value) return;
+    event.preventDefault();
+    const actions: ConversationMenuAction[] = [];
+    if (file) actions.push({ label: "预览文件", run: () => openArtifactInWorkbench(file) });
+    if (url) {
+      actions.push(
+        { label: "在工具面板打开", run: () => openBrowserInWorkbench(url) },
+        { label: "在系统浏览器打开", run: () => { void openPath(url).catch((error) => setSendError(String(error))); } },
+      );
+    }
+    actions.push(
+      { label: file ? "复制路径" : url ? "复制链接" : "复制", run: () => {
+        void navigator.clipboard.writeText(value).catch((error) => setSendError(String(error)));
+      } },
+    );
+    if (!isImSession) actions.push({ label: "添加到对话", run: () => {
+      setInput((current) => current ? `${current}\n\n${value}` : value);
+      textareaRef.current?.focus();
+    } });
+    const { left, bottom } = event.currentTarget.getBoundingClientRect();
+    setConversationMenu({ x: event.clientX || left, y: event.clientY || bottom, actions });
+  }
   const stopWorkbenchResize = useCallback(() => {
     workbenchResizeCleanupRef.current?.();
     workbenchResizeCleanupRef.current = null;
@@ -1799,7 +1854,7 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
     const main = composer.parentElement;
     if (!main) return;
     const updateClearance = () => {
-      const clearance = main.getBoundingClientRect().bottom - composer.getBoundingClientRect().top + 24;
+      const clearance = main.clientHeight - composer.offsetTop + 24;
       messages.style.setProperty("--composer-clearance", `${Math.ceil(clearance)}px`);
       if (isNearBottomRef.current) messages.scrollTop = messages.scrollHeight;
     };
@@ -2486,7 +2541,7 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
   );
 
   const handleSend = useCallback(async () => {
-    if (!canSend || running || sharedTurnBusy) return;
+    if (!canSend || running || sharedTurnBusy || creatingFirstSession.current) return;
 
     const content = input.trim() || (activeAnnotationDraft.items.length > 0 ? t("chat.annotationDefaultPrompt") : "");
     setInput("");
@@ -2498,6 +2553,7 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
 
     let targetSessionId = displaySessionId;
     if (!targetSessionId) {
+      creatingFirstSession.current = true;
       let createdSessionId: string | null = null;
       try {
         const session = await sessionsApi.create(t("chat.newChat"));
@@ -2507,6 +2563,7 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
           await sessionsApi.setWorkspace(session.id, workspace);
           session.workspace_root = workspace;
         }
+        firstSendTop.current = composerRef.current?.getBoundingClientRect().top;
         dispatch(sessionsActions.addSession(session));
         dispatch(sessionsActions.setActiveSession(session.id));
         setSessionFilter("chat");
@@ -2527,6 +2584,8 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
         setSelectedKoi(koi);
         setSendError(t("chat.failedCreate", { error: String(error) }));
         return;
+      } finally {
+        creatingFirstSession.current = false;
       }
     }
 
@@ -2807,6 +2866,7 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
   return (
     <>
       {sessionRail}
+      {conversationMenu && <ConversationContextMenu {...conversationMenu} onClose={closeConversationMenu} />}
       <div
         ref={chatLayoutRef}
         className={`chat-layout${workbenchOpen ? " workbench-open" : ""}`}
@@ -2903,7 +2963,7 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
                 return (
                   <Fragment key={msg.id}>
                     {timelineBefore}
-                    <div className={`message message-${msg.role}`}>
+                    <div className={`message message-${msg.role}`} onContextMenu={(event) => showConversationMenu(event, msg.content)}>
                       <div className="message-role">
                         {msg.role === "user" ? t("chat.you") : t("chat.piscis")}
                       </div>
@@ -3033,17 +3093,14 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
 
               </>
             ) : (
-              <div className="chat-draft-intro">
+              <>
                 {sendError && (
                   <div className="error-banner" role="alert">
                     <span>{sendError}</span>
                     <button className="error-dismiss" onClick={() => setSendError(null)}>✕</button>
                   </div>
                 )}
-                <img src={PRODUCT_BRAND.iconPath} alt="" className="chat-draft-logo" aria-hidden="true" />
-                <h1>{t("chat.draftTitle")}</h1>
-                <p>{t("chat.draftDesc", { project: workspaceTriggerLabel })}</p>
-              </div>
+              </>
             )}
 
             {!isImSession && <div
@@ -3054,6 +3111,9 @@ export default function Chat({ onNavigateTab, sidebarHost, sidebarCollapsed = fa
               onDragLeave={handleComposerDragLeave}
               onDrop={(event) => { void handleComposerDrop(event); }}
             >
+              {isDraft && <h1 className="chat-draft-greeting">{displayName?.trim()
+                ? t("chat.draftTitleNamed", { name: displayName.trim() })
+                : t("chat.draftTitle")}</h1>}
               {reviewChanges.length > 0 && (
                 <div className="review-bar">
                   <div className="review-head">
@@ -3720,6 +3780,7 @@ function ArtifactQuickLinks({ artifacts, onOpen }: {
           key={artifact.id}
           type="button"
           className="message-artifact-link"
+          data-conversation-file={artifact.uri}
           onClick={() => onOpen(artifact.uri!)}
           title={artifact.uri!}
         >
@@ -3776,6 +3837,7 @@ function MessageContent({ content, onOpenHarmonyCut, onOpenArtifact, onOpenBrows
                 return (
                   <a
                     href="#"
+                    data-conversation-file={href}
                     title={href}
                     style={{ cursor: "pointer" }}
                     onClick={(e) => {
@@ -3825,6 +3887,7 @@ function MessageContent({ content, onOpenHarmonyCut, onOpenArtifact, onOpenBrows
                 return (
                   <a
                     href="#"
+                    data-conversation-file={uri}
                     title={text}
                     style={{ cursor: "pointer" }}
                     onClick={(e) => {

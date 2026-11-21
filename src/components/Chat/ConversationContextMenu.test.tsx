@@ -1,0 +1,32 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import ConversationContextMenu from "./ConversationContextMenu";
+
+describe("ConversationContextMenu", () => {
+  it("focuses the first action and runs only the explicitly selected action", async () => {
+    const copy = vi.fn();
+    const add = vi.fn();
+    const close = vi.fn();
+    render(<ConversationContextMenu x={100} y={80} onClose={close} actions={[
+      { label: "复制", run: copy },
+      { label: "添加到对话", run: add },
+    ]} />);
+    expect(screen.getByRole("menuitem", { name: "复制" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(copy).not.toHaveBeenCalled();
+    expect(add).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("dismisses with Escape without taking an action", async () => {
+    const run = vi.fn();
+    const close = vi.fn();
+    render(<ConversationContextMenu x={100} y={80} onClose={close} actions={[
+      { label: "打开链接", run },
+    ]} />);
+    await userEvent.keyboard("{Escape}");
+    expect(close).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
+  });
+});

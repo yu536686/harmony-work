@@ -155,6 +155,7 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
   const { t } = useTranslation();
   const terminal = isTurnTerminal(model.state);
   const [reasoningOpen, setReasoningOpen] = useState(!terminal);
+  const [completedOpen, setCompletedOpen] = useState(false);
   const reasoningText = model.reasoning
     .map((segment) => segment.text)
     .filter((text) => text.trim())
@@ -168,13 +169,39 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
 
   useEffect(() => {
     setReasoningOpen(!isTurnTerminal(model.state));
+    setCompletedOpen(false);
   }, [model.turnId, model.state]);
 
   if (!hasContent) return null;
 
+  const completed = model.state === "completed";
+  const expanded = !completed || completedOpen;
+  const activeStep = model.steps.find((step) => step.state === "awaiting_approval")
+    ?? model.steps.find((step) => step.state === "running");
+  const hasDetails = Boolean(reasoningText) || model.plan.length > 0 || model.steps.length > 0;
+
   return (
     <section className={`execution-timeline is-${model.state}`} aria-label={t("chat.executionTitle")}>
-      {reasoningText && (
+      {completed && hasDetails && (
+        <button
+          type="button"
+          className="execution-reasoning-toggle execution-completed-toggle"
+          aria-expanded={completedOpen}
+          onClick={() => setCompletedOpen((open) => !open)}
+        >
+          <CircleCheck size={17} aria-hidden="true" />
+          <span>{model.steps.length > 0
+            ? t("chat.executionCompletedCount", { count: model.steps.length })
+            : t("chat.executionCompleted")}</span>
+          {completedOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+        </button>
+      )}
+      {activeStep && !terminal && (
+        <div role="status" className="execution-current">
+          {stateLabel(activeStep.state)}：{toolDisplayName(activeStep.name)}
+        </div>
+      )}
+      {expanded && reasoningText && (
         <div className="execution-reasoning">
           <button
             type="button"
@@ -201,7 +228,7 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
         </div>
       )}
 
-      {model.plan.length > 0 && (
+      {expanded && model.plan.length > 0 && (
         <ol className="execution-plan" aria-label={t("chat.executionPlan")}>
           {model.plan.map((item) => {
             const state = planState(item.status);
@@ -215,7 +242,7 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
         </ol>
       )}
 
-      {model.steps.length > 0 && (
+      {expanded && model.steps.length > 0 && (
         <ol className="execution-steps" aria-label={t("chat.executionTools")}>
           {model.steps.map((step) => (
             <ToolStepRow

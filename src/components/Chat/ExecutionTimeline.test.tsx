@@ -99,9 +99,26 @@ describe("ExecutionTimeline", () => {
     expect(screen.queryByText("已完成素材核对并确定页面结构。")).not.toBeInTheDocument();
     expect(screen.queryByText("不应显示的隐藏推理")).not.toBeInTheDocument();
 
+    await userEvent.click(screen.getByRole("button", { name: /已完成.*步骤/ }));
     await userEvent.click(screen.getByRole("button", { name: /思考过程/ }));
     expect(screen.getByText("已完成素材核对并确定页面结构。")).toBeVisible();
     expect(screen.queryByText("不应显示的隐藏推理")).not.toBeInTheDocument();
+  });
+
+  it("成功时收起工具步骤，但可查看；失败仍显示失败步骤", async () => {
+    const options = { onToggleStep: vi.fn() };
+    const steps = model().steps.map((step) => ({ ...step, state: "completed" as const }));
+    const { rerender } = render(<ExecutionTimeline {...options} model={model({ state: "completed", steps, plan: [] })} />);
+    expect(screen.queryByRole("button", { name: /读取文件/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "已完成 2 个步骤" }));
+    expect(screen.getByRole("button", { name: /读取文件/ })).toBeVisible();
+
+    rerender(<ExecutionTimeline {...options} model={model({
+      state: "failed",
+      steps: [{ ...steps[0], state: "failed", expanded: true, isError: true, result: "文件不存在" }],
+      plan: [],
+    })} />);
+    expect(screen.getByText("文件不存在")).toBeVisible();
   });
 
   it("流式摘要在当前轮次保持展开并标记正在思考", () => {

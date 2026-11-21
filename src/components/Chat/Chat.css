@@ -1142,44 +1142,56 @@
   visibility: hidden;
 }
 
-.chat-draft-intro {
+.chat-draft-greeting {
   position: absolute;
-  inset: 56px 24px 190px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  animation: welcome-enter var(--motion-slow) var(--motion-ease);
-}
-
-.chat-draft-logo {
-  width: 48px;
-  height: 48px;
-  object-fit: contain;
-  border-radius: 12px;
-  margin-bottom: 16px;
-}
-
-.chat-draft-intro h1 {
+  inset-inline: 0;
+  bottom: calc(100% + 24px);
   margin: 0;
-  max-width: 720px;
   color: var(--text-primary);
   font-size: 30px;
   line-height: 1.25;
   font-weight: 600;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
-.chat-draft-intro p {
-  margin: 10px 0 0;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  line-height: 1.5;
+.conversation-context-menu {
+  position: fixed;
+  z-index: 900;
+  min-width: 160px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  box-shadow: 0 6px 24px rgba(24, 24, 27, 0.18);
+}
+
+.conversation-context-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-primary);
+  background: none;
+  text-align: start;
+}
+
+.conversation-context-menu button:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+  outline: 1px solid var(--accent);
 }
 
 .chat-main.is-draft .input-area {
-  bottom: max(54px, 16vh);
+  bottom: 42%;
+  width: min(calc(100% - 32px), 700px);
   box-shadow: 0 12px 30px rgba(24, 24, 27, 0.1), 0 1px 3px rgba(24, 24, 27, 0.06);
+}
+
+@media (max-height: 600px) {
+  .chat-draft-greeting { font-size: 23px; bottom: calc(100% + 12px); }
+  .chat-main.is-draft .input-area { bottom: 24px; }
 }
 
 .project-create-dialog {

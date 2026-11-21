@@ -182,7 +182,7 @@ test("full installer bundles the deep uninstaller and exposes an installed entry
   assert.match(cleanup, /卸载 Harmony Work\.lnk/);
 });
 
-test("Harmony Work 1.1.5 release metadata, payload manifest, and installer naming stay aligned", async () => {
+test("Windows RC release metadata and full installer stay aligned without widening the light installer", async () => {
   const [packageJson, packageLock, tauriConfig, cargoToml, project, engine, stageScript, buildScript, cargoLock, uninstaller, lightScript] =
     await Promise.all([
       readFile(new URL("../package.json", import.meta.url), "utf8").then(JSON.parse),
@@ -199,7 +199,7 @@ test("Harmony Work 1.1.5 release metadata, payload manifest, and installer namin
     ]);
 
   assert.equal(packageJson.name, "harmony-work");
-  assert.equal(packageJson.version, "1.1.5");
+  assert.equal(packageJson.version, "2.0.0-rc1");
   assert.equal(packageLock.version, packageJson.version);
   assert.equal(packageLock.packages[""].version, packageJson.version);
   assert.equal(tauriConfig.productName, "Harmony Work");
@@ -213,7 +213,7 @@ test("Harmony Work 1.1.5 release metadata, payload manifest, and installer namin
   assert.equal(project.match(/<Version>([^<]+)<\/Version>/)?.[1], packageJson.version);
   assert.equal(cargoLock.match(/\[\[package\]\]\s*name = "harmony-work"\s*version = "([^"]+)"/)?.[1], packageJson.version);
   assert.equal(uninstaller.match(/<Version>([^<]+)<\/Version>/)?.[1], packageJson.version);
-  assert.equal(lightScript.match(/\[string\]\$Version\s*=\s*['"]([^'"]+)['"]/)?.[1], packageJson.version);
+  assert.match(lightScript, /Expected a supported Harmony Work 1\.1 release/);
   assert.match(engine, /private const string ProductName = "Harmony Work"/);
   assert.match(engine, /private const string ApplicationExecutable = "harmony-work\.exe"/);
   assert.match(stageScript, /app\\harmony-work-setup\.exe/);

@@ -822,6 +822,7 @@ function AppContent() {
           {mountedTabs.has("chat") && (
             <div className="tab-panel" hidden={activeTab !== "chat"}>
               <Chat
+                displayName={marketingUser?.name}
                 sidebarHost={chatSidebarHost}
                 sidebarCollapsed={sidebarCollapsed}
                 newChatRequest={newChatRequest}
