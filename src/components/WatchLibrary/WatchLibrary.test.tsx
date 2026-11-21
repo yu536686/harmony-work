@@ -112,14 +112,36 @@ it('distinguishes marketing and watch upload origins in the shared window', asyn
   expect(screen.getByText('素材库 · 图库')).toBeInTheDocument();
   expect(screen.getByText('腕表看板 · 伯爵')).toBeInTheDocument();
 });
-it('rejects images larger than 8 MB without invoking image query', async () => {
-  vi.mocked(open).mockResolvedValue('/large.jpg');
-  vi.mocked(stat).mockResolvedValue({ size: 8 * 1024 * 1024 + 1 } as never);
+it('passes the selected image to native validation without using the filesystem plugin', async () => {
+  const path = 'D:\\素材目录\\large.jpg';
+  vi.mocked(open).mockResolvedValue(path);
+  vi.mocked(stat).mockRejectedValue('Command plugin:fs|stat not allowed by ACL');
+  vi.mocked(watchLibraryApi.imageQuery).mockRejectedValue('图片不能超过 8 MB');
   render(mount());
   fireEvent.click(screen.getByRole('tab', { name: '型号检索' }));
   fireEvent.click(screen.getByRole('button', { name: '图片查询' }));
   await screen.findByText('图片不能超过 8 MB');
-  expect(watchLibraryApi.imageQuery).not.toHaveBeenCalled();
+  expect(watchLibraryApi.imageQuery).toHaveBeenCalledWith(path);
+  expect(stat).not.toHaveBeenCalled();
+});
+it('starts uploads for files selected from Windows drives without using the filesystem plugin', async () => {
+  const paths = ['C:\\Users\\Admin\\Desktop\\原片 1.mp4', 'D:\\素材目录\\原片 2.mp4'];
+  vi.mocked(open).mockResolvedValue(paths);
+  vi.mocked(stat).mockRejectedValue('Command plugin:fs|stat not allowed by ACL');
+  vi.mocked(watchLibraryApi.uploadStart).mockResolvedValue([]);
+  vi.mocked(watchLibraryApi.uploads).mockResolvedValue([
+    { id: 'u', source: 'watch', fileName: '原片 1.mp4', folder: '伯爵', size: 100, uploaded: 0, status: 'uploading' },
+  ]);
+  render(<>{mount()}<WatchUploadWindow user={user} /></>);
+  fireEvent.click(screen.getByRole('tab', { name: '上传素材' }));
+  const upload = screen.getByRole('button', { name: '选择并上传素材' });
+  await waitFor(() => expect(upload).toBeEnabled());
+  fireEvent.click(upload);
+  const dialog = await screen.findByRole('dialog', { name: '上传任务' });
+  await waitFor(() => expect(dialog).toHaveAttribute('open'));
+  expect(await within(dialog).findByText('原片 1.mp4')).toBeInTheDocument();
+  expect(watchLibraryApi.uploadStart).toHaveBeenCalledWith(paths, '伯爵');
+  expect(stat).not.toHaveBeenCalled();
 });
 it('stages prepared native attachments into Redux without auto sending', async () => {
   vi.mocked(watchLibraryApi.request).mockImplementation(async ({ resource }) => resource === 'videos' ? [{ id: 1, filename: '实拍.mp4' }] as never : resource === 'video' ? { id: 1, filename: '实拍.mp4' } as never : [] as never);

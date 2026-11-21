@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { open } from '@tauri-apps/plugin-dialog';
-import { stat } from '@tauri-apps/plugin-fs';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Download, FileText, ImagePlus, MessageSquarePlus, Pause, Pencil, Play, RefreshCw, Search, Upload, X } from 'lucide-react';
 import { TaskProgress, UploadProgress } from './Progress';
 import { useDispatch, useSelector } from 'react-redux';
@@ -241,8 +240,6 @@ function Research({ onAsset }: { onAsset: (id: number) => void }) {
       let result: { task_id: string };
       if (image) {
         const filePath = await open({ multiple: false, filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'webp'] }] }); if (!alive.current || !filePath || Array.isArray(filePath)) return;
-        const info = await stat(filePath); if (!alive.current) return;
-        if (info.size > 8 * 1024 * 1024) throw new Error('图片不能超过 8 MB');
         result = await api.imageQuery(filePath);
       } else { if (!query.trim()) throw new Error('请输入型号或描述'); result = await api.request({ resource: 'match-text', body: { query: query.trim() } }); }
       if (!result.task_id) throw new Error('服务器未返回检索任务编号'); if (alive.current) setId(result.task_id);
@@ -266,7 +263,14 @@ function Uploads({ onAsset }: { onAsset: (id: number) => void }) {
   }, [revision]);
   async function upload() {
     setBusy(true); setError('');
-    try { const paths = await open({ multiple: true, filters: config?.extensions.length ? [{ name: '素材', extensions: config.extensions.map(e => e.replace(/^\./, '')) }] : undefined }); if (!alive.current || !paths) return; const files = Array.isArray(paths) ? paths : [paths]; for (const path of files) { const info = await stat(path); if (!alive.current) return; if (info.size > (config?.max_file_bytes || 0)) throw new Error('文件超过上传大小限制'); } await api.uploadStart(files, folder); if (!alive.current) return; window.dispatchEvent(new Event('harmony:watch-uploads-open')); setRevision(n => n + 1); }
+    try {
+      const paths = await open({ multiple: true, filters: config?.extensions.length ? [{ name: '素材', extensions: config.extensions.map(e => e.replace(/^\./, '')) }] : undefined });
+      if (!alive.current || !paths) return;
+      await api.uploadStart(Array.isArray(paths) ? paths : [paths], folder);
+      if (!alive.current) return;
+      window.dispatchEvent(new Event('harmony:watch-uploads-open'));
+      setRevision(n => n + 1);
+    }
     catch (e) { if (alive.current) setError(errorText(e)); } finally { if (alive.current) setBusy(false); }
   }
   async function analyze(ids: string[]) {

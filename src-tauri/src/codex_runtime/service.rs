@@ -1950,6 +1950,40 @@ impl CodexRuntimeState {
         })
     }
 
+    #[cfg(any(not(target_os = "macos"), all(test, unix)))]
+    pub(crate) async fn retire_orphaned_for_update(
+        &self,
+        outstanding: usize,
+    ) -> Result<(), CodexRuntimeStateError> {
+        if outstanding == 0 {
+            return Ok(());
+        }
+        let Some(process) = self.process.lock().await.clone() else {
+            return Ok(());
+        };
+        // The update gate has already blocked new permits. Retire only when every
+        // remaining permit belongs to a stranded capture on this app-server.
+        {
+            let turns = self.active_turns.lock().await;
+            let execs = self.active_execs.lock().await;
+            let captures = self.pending_captures.lock().await;
+            if !turns.is_empty()
+                || !execs.is_empty()
+                || captures.len() != outstanding
+                || captures.values().any(|capture| {
+                    !capture.writers_may_run || capture.process_id != Some(process.id())
+                })
+            {
+                return Ok(());
+            }
+        }
+        self.retire_process(
+            &process,
+            "Codex runtime stopped for an update after local tasks ended without a remote terminal",
+        )
+        .await
+    }
+
     pub async fn shutdown(&self) -> Result<(), CodexRuntimeStateError> {
         for active in self.active_turns.lock().await.values() {
             active.cancellation.store(true, Ordering::Relaxed);

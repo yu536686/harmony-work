@@ -82,6 +82,41 @@ struct Inner {
     completed: u64,
     last_error: Option<String>,
     cancel: CancellationToken,
+    #[cfg(not(target_os = "macos"))]
+    verified_package: Option<(ReleaseIdentity, Arc<Vec<u8>>)>,
+}
+#[cfg(any(not(target_os = "macos"), test))]
+#[derive(Debug, PartialEq, Eq)]
+struct ReleaseIdentity {
+    channel: String,
+    version: String,
+    url: String,
+    signature: String,
+}
+#[cfg(not(target_os = "macos"))]
+impl ReleaseIdentity {
+    fn new(channel: &str, update: &tauri_plugin_updater::Update) -> Self {
+        Self {
+            channel: channel.into(),
+            version: update.version.clone(),
+            url: update.download_url.to_string(),
+            signature: update.signature.clone(),
+        }
+    }
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn matching_package(
+    cache: &mut Option<(ReleaseIdentity, Arc<Vec<u8>>)>,
+    identity: &ReleaseIdentity,
+) -> Option<Arc<Vec<u8>>> {
+    if let Some((key, bytes)) = cache {
+        if key == identity {
+            return Some(bytes.clone());
+        }
+    }
+    *cache = None;
+    None
 }
 pub struct UpdateService {
     inner: Mutex<Inner>,
@@ -101,6 +136,19 @@ fn jitter(max: u64) -> u64 {
     u64::from_le_bytes(bytes) % (max + 1)
 }
 impl UpdateService {
+    #[cfg(not(target_os = "macos"))]
+    fn cached_package(&self, identity: &ReleaseIdentity) -> Option<Arc<Vec<u8>>> {
+        matching_package(&mut self.inner.lock().unwrap().verified_package, identity)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn remember_verified(&self, identity: ReleaseIdentity, bytes: Arc<Vec<u8>>) {
+        const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
+        if bytes.len() <= MAX_CACHED_BYTES {
+            self.inner.lock().unwrap().verified_package = Some((identity, bytes));
+        }
+    }
+
     fn refresh_shared(&self, app: &tauri::AppHandle) {
         if self.owner.is_some() {
             return;
@@ -367,6 +415,10 @@ pub async fn update_set_channel(
         };
         inner.completed = 0;
         inner.last_error = None;
+        #[cfg(not(target_os = "macos"))]
+        {
+            inner.verified_package = None;
+        }
     }
     service.change(&app, |s| {
         s.channel = channel;
@@ -458,12 +510,29 @@ fn installer_directory_arg(command: &mut std::process::Command, directory: &std:
     #[cfg(not(windows))]
     command.arg(format!("/D={}", directory.display()));
 }
+
+#[cfg(not(target_os = "macos"))]
+struct InstallerStage {
+    path: PathBuf,
+    handed_off: bool,
+}
+
+#[cfg(not(target_os = "macos"))]
+impl Drop for InstallerStage {
+    fn drop(&mut self) {
+        if !self.handed_off {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
 async fn install(
     app: &tauri::AppHandle,
     service: &UpdateService,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
-    let mut update = match fresh_update(app, &service.snapshot().channel).await? {
+    let channel = service.snapshot().channel;
+    let mut update = match fresh_update(app, &channel).await? {
         Some(update) => update,
         None => {
             service.inner.lock().unwrap().saved.available = None;
@@ -475,9 +544,19 @@ async fn install(
             return Err("此更新已撤回或当前已是最新版本".into());
         }
     };
+    #[cfg(not(target_os = "macos"))]
+    let identity = ReleaseIdentity::new(&channel, &update);
+    #[cfg(not(target_os = "macos"))]
+    let cached_package = service.cached_package(&identity);
     service.change(app, |s| {
         s.available = Some(available(&update));
         s.phase = "downloading".into();
+        #[cfg(not(target_os = "macos"))]
+        if let Some(bytes) = &cached_package {
+            s.downloaded = bytes.len() as u64;
+            s.total = Some(s.downloaded);
+            s.phase = "verifying".into();
+        }
     });
     update.timeout = Some(Duration::from_secs(1800));
     #[cfg(target_os = "macos")]
@@ -504,7 +583,18 @@ async fn install(
         result=download=>result.map_err(|e|e.to_string())?
     };
     #[cfg(not(target_os = "macos"))]
-    let bytes = tokio::select! { _=cancel.cancelled()=>return Ok(()), result=download=>result.map_err(|e|e.to_string())? };
+    let bytes = match cached_package {
+        Some(bytes) => bytes,
+        None => {
+            let bytes = Arc::new(tokio::select! {
+                _ = cancel.cancelled() => return Ok(()),
+                result = download => result.map_err(|e| e.to_string())?
+            });
+            // Only Update.download's successful signature check can populate the cache.
+            service.remember_verified(identity, bytes.clone());
+            bytes
+        }
+    };
     // Update.download returns bytes only AFTER minisign verification succeeds.
     if cancel.is_cancelled() {
         return Ok(());
@@ -523,13 +613,17 @@ async fn install(
             .parent()
             .ok_or("更新目录不可用")?
             .join(format!("payload-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
-        let installer = stage.join("harmony-work-update.exe");
-        std::fs::write(&installer, &bytes).map_err(|e| e.to_string())?;
+        std::fs::create_dir(&stage).map_err(|e| e.to_string())?;
+        let mut stage = InstallerStage {
+            path: stage,
+            handed_off: false,
+        };
+        let installer = stage.path.join("harmony-work-update.exe");
+        std::fs::write(&installer, bytes.as_slice()).map_err(|e| e.to_string())?;
         use sha2::Digest;
         std::fs::write(
-            stage.join("payload.sha256"),
-            hex::encode(sha2::Sha256::digest(&bytes)),
+            stage.path.join("payload.sha256"),
+            hex::encode(sha2::Sha256::digest(bytes.as_slice())),
         )
         .map_err(|e| e.to_string())?;
         // The verified installer owns the compatibility schema. Its dry run hashes
@@ -538,30 +632,52 @@ async fn install(
         preflight.args(["/S", "/CHECK"]).kill_on_drop(true);
         installer_directory_arg(preflight.as_std_mut(), directory);
         let status = tokio::select! {
-            _=cancel.cancelled()=>{let _=std::fs::remove_dir_all(&stage);return Ok(());},
+            _=cancel.cancelled()=>return Ok(()),
             result=tokio::time::timeout(Duration::from_secs(120),preflight.status())=>result.map_err(|_|"更新兼容性检查超时")?.map_err(|e|format!("无法检查更新兼容性: {e}"))?
         };
         if !status.success() {
             return Err("轻量更新兼容性检查失败，请使用完整安装包；详见临时目录 HarmonyWorkUpdateCheck/light-installer.log".into());
         }
-        let _quiesce = policy::Quiesce::begin();
-        service.change(app, |s| s.phase = "waiting".into());
-        while !_quiesce.ready()
-            || if let Some(state) = app.try_state::<crate::store::AppState>() {
-                !state.cancel_flags.lock().await.is_empty()
-            } else {
-                false
+        let quiesce = policy::Quiesce::begin();
+        let runtime = app.try_state::<crate::codex_runtime::service::CodexRuntimeState>();
+        if !quiesce.ready() {
+            service.change(app, |s| s.phase = "waiting".into());
+            tracing::info!(
+                active = quiesce.active_count(),
+                "Update is waiting for runtime work"
+            );
+            let start = tokio::time::Instant::now();
+            while !quiesce.ready() {
+                tokio::select! {
+                    _ = cancel.cancelled() => return Ok(()),
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                }
+                if start.elapsed() >= Duration::from_secs(2) {
+                    if let Some(runtime) = &runtime {
+                        runtime.retire_orphaned_for_update(quiesce.active_count()).await.map_err(|error| {
+                            tracing::warn!(%error, "Update could not settle orphaned runtime work");
+                            "无法确认后台任务已结束，未安装更新。请结束任务后重试。".to_string()
+                        })?;
+                    }
+                }
+                if !quiesce.ready() && start.elapsed() >= Duration::from_secs(300) {
+                    tracing::warn!(active = quiesce.active_count(), "Update wait timed out");
+                    return Err("等待后台任务结束超时，未安装更新。请结束任务后重试。".into());
+                }
             }
-        {
-            tokio::select! { _=cancel.cancelled()=>{let _=std::fs::remove_dir_all(&stage);return Ok(());}, _=tokio::time::sleep(Duration::from_millis(250))=>{} }
         }
-        if cancel.is_cancelled() {
-            let _ = std::fs::remove_dir_all(&stage);
+        // Serialize cancellation with the transition to non-cancellable handoff.
+        let mut handoff = false;
+        service.change(app, |s| {
+            if !cancel.is_cancelled() {
+                s.phase = "installing".into();
+                handoff = true;
+            }
+        });
+        if !handoff {
             return Ok(());
         }
-        // No cancellation once cleanup/handoff begins.
-        service.change(app, |s| s.phase = "installing".into());
-        if let Some(runtime) = app.try_state::<crate::codex_runtime::service::CodexRuntimeState>() {
+        if let Some(runtime) = runtime {
             runtime.shutdown().await.map_err(|e| e.to_string())?;
         }
         if let Some(state) = app.try_state::<crate::store::AppState>() {
@@ -573,7 +689,8 @@ async fn install(
         command
             .spawn()
             .map_err(|e| format!("无法启动更新安装器: {e}"))?;
-        _quiesce.commit();
+        stage.handed_off = true;
+        quiesce.commit();
         crate::app::shutdown::request_app_exit(app.clone());
         Ok(())
     }
@@ -689,6 +806,8 @@ pub fn setup(app: &tauri::AppHandle) {
             completed: 0,
             last_error: None,
             cancel: CancellationToken::new(),
+            #[cfg(not(target_os = "macos"))]
+            verified_package: None,
         }),
         transaction: Arc::new(tokio::sync::Mutex::new(())),
         path,
@@ -804,6 +923,43 @@ fn acknowledge_health(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn verified_package_is_reused_only_for_the_same_fresh_release() {
+        let release = || ReleaseIdentity {
+            channel: "preview".into(),
+            version: "1.1.5-rc1".into(),
+            url: "https://download.harmonywatch.cn/releases/update.exe".into(),
+            signature: "original".into(),
+        };
+        let bytes = Arc::new(vec![1, 2, 3]);
+        for update in [
+            ReleaseIdentity {
+                channel: "stable".into(),
+                ..release()
+            },
+            ReleaseIdentity {
+                version: "1.1.5-rc2".into(),
+                ..release()
+            },
+            ReleaseIdentity {
+                url: "https://download.harmonywatch.cn/releases/replacement.exe".into(),
+                ..release()
+            },
+            ReleaseIdentity {
+                signature: "replaced".into(),
+                ..release()
+            },
+        ] {
+            let mut cache = Some((release(), bytes.clone()));
+            assert!(Arc::ptr_eq(
+                &matching_package(&mut cache, &release()).unwrap(),
+                &bytes
+            ));
+            assert!(matching_package(&mut cache, &update).is_none());
+            assert!(cache.is_none());
+        }
+    }
+
     #[test]
     fn schedule_and_available_survive_disk_roundtrip() {
         let saved = Saved {

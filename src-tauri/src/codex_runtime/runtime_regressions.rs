@@ -1402,6 +1402,43 @@ require('readline').createInterface({input:process.stdin}).on('line', async line
     }
 
     #[tokio::test]
+    async fn updater_retires_a_stranded_capture_without_interrupting_live_turns() {
+        let (state, root) = fixture("unused", r#"{"result":{}}"#);
+        let mut execution = state.start_turn("s", options(&root)).await.unwrap();
+        let process_id = state.process.lock().await.as_ref().unwrap().id();
+
+        state.retire_orphaned_for_update(1).await.unwrap();
+        assert_eq!(
+            state.process.lock().await.as_ref().unwrap().id(),
+            process_id
+        );
+
+        state.interrupt_session_turn("s").await.unwrap();
+        assert!(matches!(
+            execution.events.recv().await,
+            Some(WorkBuddyEvent::Cancelled)
+        ));
+        state.finish_session_turn("s", &execution.generation).await;
+        assert_eq!(state.pending_captures.lock().await.len(), 1);
+
+        // An unmatched permit could belong to another task that has not registered yet.
+        state.retire_orphaned_for_update(2).await.unwrap();
+        assert_eq!(
+            state.process.lock().await.as_ref().unwrap().id(),
+            process_id
+        );
+
+        state.retire_orphaned_for_update(1).await.unwrap();
+        assert!(state.process.lock().await.is_none());
+        assert!(state.pending_captures.lock().await.is_empty());
+        let journal =
+            crate::file_journal::FileJournal::open(&root, root.join(".xiaoheng/journal.db"))
+                .unwrap();
+        assert_eq!(journal.review("s", None).unwrap().status, "unavailable");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn runtime_capture_headless_before_after_and_busy_downgrade() {
         let (state, root) = fixture("unused", r#"{"result":{}}"#);
         let result = state

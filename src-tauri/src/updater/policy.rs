@@ -182,7 +182,10 @@ impl<'a> Quiesce<'a> {
         }
     }
     pub fn ready(&self) -> bool {
-        self.state.lock().unwrap().active == 0
+        self.active_count() == 0
+    }
+    pub fn active_count(&self) -> usize {
+        self.state.lock().unwrap().active
     }
     pub fn commit(mut self) {
         self.committed = true;
