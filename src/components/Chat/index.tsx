@@ -17,16 +17,25 @@ import {
   FileText,
   Plus,
   RotateCcw,
+  ChevronDown,
+  ClipboardCopy,
+  FolderInput,
+  Mail,
+  Pencil,
+  Pin,
+  PinOff,
+  Trash2,
 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { RootState, chatActions, sessionsActions, skillsActions, ToolStep, StreamingState, PlanTodoItem, ContextUsageSnapshot } from "../../store";
-import { artifactsApi, chatApi, journalApi, sessionsApi, gatewayApi, koiApi, AgentEventType, ChannelInfo, type ChatMessage, type SessionArtifact, type JournalChange, type KoiWithStats } from "../../services/tauri";
+import { artifactsApi, chatApi, journalApi, sessionsApi, gatewayApi, koiApi, AgentEventType, ChannelInfo, type ChatMessage, type Session, type SessionArtifact, type JournalChange, type KoiWithStats } from "../../services/tauri";
 import { openPath, skillsApi, type Skill } from "../../services/tauri";
 import { ideApi } from "../../services/tauri/ide";
 import { buildAttachmentFromBlob, buildAttachmentFromPath, isImageFilename, type PendingAttachmentItem } from "./composerUtils";
+import { composerShortcut } from "./composerKeyboard";
 import type { Settings } from "../../services/tauri";
 import ReactMarkdown from "react-markdown";
 import { messageImageSrc, safeMessageUrl } from "../../utils/messageImage";
@@ -34,7 +43,9 @@ import remarkGfm from "remark-gfm";
 import InteractiveCard from "./InteractiveCard";
 import ExecutionTimeline from "./ExecutionTimeline";
 import ConversationContextMenu, { type ConversationMenuAction } from "./ConversationContextMenu";
+import { artifactFileActions, canUseFileMenu, type OpenArtifactMenu } from "./artifactFileMenu";
 import WorkbenchPanel, { type WorkbenchBrowserTarget } from "./WorkbenchPanel";
+import { supportsNativeWorkbenchBrowser } from "./workbenchBrowserBridge";
 import MessageAttachments from "./MessageAttachments";
 import { mainChatCapability } from "../../utils/providerCapabilities";
 import {
@@ -643,6 +654,18 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   const [gatewayDisconnecting, setGatewayDisconnecting] = useState(false);
   const [workspaceDisplayOverride, setWorkspaceDisplayOverride] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [renameError, setRenameError] = useState("");
+  const [pinnedSessions, setPinnedSessions] = useState<Set<string>>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem("harmony-work.pinned-sessions") || "[]");
+      return new Set(Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string") : []);
+    } catch { return new Set(); }
+  });
+  useEffect(() => {
+    localStorage.setItem("harmony-work.pinned-sessions", JSON.stringify([...pinnedSessions]));
+  }, [pinnedSessions]);
   const [projectRemoveTarget, setProjectRemoveTarget] = useState<ChatProject | null>(null);
   const [deletingSession, setDeletingSession] = useState(false);
 
@@ -804,6 +827,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesAreaRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
+  const composingInput = useRef(false);
   const firstSendTop = useRef<number | undefined>(undefined);
   const creatingFirstSession = useRef(false);
   useLayoutEffect(() => {
@@ -1023,27 +1047,19 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   const [browserTargetBySession, setBrowserTargetBySession] = useState<Record<string, WorkbenchBrowserTarget>>({});
   const [annotationDraftsBySession, setAnnotationDraftsBySession] = useState<Record<string, AnnotationDraftState>>({});
   const [focusedAnnotationId, setFocusedAnnotationId] = useState<string | null>(null);
-  const workbenchOpen = displaySessionId
-    ? workbenchOpenBySession[displaySessionId] ?? false
-    : false;
+  const workbenchScope = displaySessionId ?? (isDraft && supportsNativeWorkbenchBrowser() ? "workbench-draft" : null);
+  const workbenchOpen = Boolean(workbenchScope && workbenchOpenBySession[workbenchScope]);
   const activeAnnotationDraft = displaySessionId
     ? annotationDraftsBySession[displaySessionId] ?? emptyAnnotationDraft
     : emptyAnnotationDraft;
   const focusedArtifactUri = displaySessionId ? focusedArtifactUriBySession[displaySessionId] ?? null : null;
   const browserTarget = displaySessionId ? browserTargetBySession[displaySessionId] ?? null : null;
   const workbenchArtifacts = useMemo(() => {
-    const normalizedFocusedUri = focusedArtifactUri
-      ?.replace(/^file:\/\//i, "")
-      .replace(/\//g, "\\")
-      .toLowerCase();
-    if (!focusedArtifactUri || activeArtifacts.some((artifact) => artifact.uri
-      ?.replace(/^file:\/\//i, "")
-      .replace(/\//g, "\\")
-      .toLowerCase() === normalizedFocusedUri)) {
+    if (!focusedArtifactUri || activeArtifacts.some((artifact) =>
+      artifact.uri && localFileKey(artifact.uri) === localFileKey(focusedArtifactUri))) {
       return activeArtifacts;
     }
-    const name = decodeURIComponent(focusedArtifactUri)
-      .replace(/^file:\/\//i, "")
+    const name = uriToNativePath(focusedArtifactUri)
       .split(/[\\/]/)
       .filter(Boolean)
       .pop() || "Harmony Work 成果";
@@ -1079,21 +1095,47 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   const closeConversationMenu = useCallback(() => setConversationMenu(null), []);
   useEffect(closeConversationMenu, [displaySessionId, closeConversationMenu]);
 
+  function openMenu(event: React.MouseEvent<HTMLElement>, actions: ConversationMenuAction[]) {
+    event.preventDefault();
+    event.stopPropagation();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    setConversationMenu({ x: event.type === "contextmenu" && event.clientX ? event.clientX : bounds.left,
+      y: event.type === "contextmenu" && event.clientY ? event.clientY : bounds.bottom, actions });
+  }
+
+  const showFileMenu: OpenArtifactMenu = (event, uri, mode) => {
+    if (!displaySessionId || !canUseFileMenu(uri)) return;
+    const actions = artifactFileActions(displaySessionId, uri, mode, () => openArtifactInWorkbench(uri),
+      error => setSendError(String(error)), t);
+    if (mode === "context" && !isImSession) actions.push({
+      label: t("chat.fileAddToChat"),
+      run: () => {
+        const path = uriToNativePath(uri);
+        setInput(current => current ? `${current}\n\n${path}` : path);
+        textareaRef.current?.focus();
+      },
+    });
+    openMenu(event, actions);
+  };
+
   function showConversationMenu(event: React.MouseEvent<HTMLElement>, content: string) {
     if (!(event.target instanceof Element)) return;
     const target = event.target.closest<HTMLElement>("[data-conversation-file], a[href]");
     const file = target?.dataset.conversationFile;
+    if (canUseFileMenu(file)) {
+      showFileMenu(event, file, "context");
+      return;
+    }
     const href = target?.getAttribute("href");
     const url = href && /^https?:\/\//i.test(href) ? href : undefined;
     const selection = window.getSelection();
     const selectedText = selection?.anchorNode && selection.focusNode
       && event.currentTarget.contains(selection.anchorNode)
       && event.currentTarget.contains(selection.focusNode) ? selection.toString().trim() : "";
-    const value = file || url || selectedText || stripSendMarkers(content).trim();
+    const value = url || selectedText || stripSendMarkers(content).trim();
     if (!value) return;
     event.preventDefault();
     const actions: ConversationMenuAction[] = [];
-    if (file) actions.push({ label: "预览文件", run: () => openArtifactInWorkbench(file) });
     if (url) {
       actions.push(
         { label: "在工具面板打开", run: () => openBrowserInWorkbench(url) },
@@ -1101,7 +1143,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
       );
     }
     actions.push(
-      { label: file ? "复制路径" : url ? "复制链接" : "复制", run: () => {
+      { label: url ? "复制链接" : "复制", run: () => {
         void navigator.clipboard.writeText(value).catch((error) => setSendError(String(error)));
       } },
     );
@@ -1109,8 +1151,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
       setInput((current) => current ? `${current}\n\n${value}` : value);
       textareaRef.current?.focus();
     } });
-    const { left, bottom } = event.currentTarget.getBoundingClientRect();
-    setConversationMenu({ x: event.clientX || left, y: event.clientY || bottom, actions });
+    openMenu(event, actions);
   }
   const stopWorkbenchResize = useCallback(() => {
     workbenchResizeCleanupRef.current?.();
@@ -1985,6 +2026,56 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     setDeleteTarget({ id: sessionId, title });
   }, []);
 
+  function showSessionMenu(event: React.MouseEvent<HTMLElement>, session: Session, project: ChatProject) {
+    const title = session.title || t("chat.defaultTitle");
+    const busy = Boolean(isRunning[session.id] || session.status === "running");
+    const pinned = pinnedSessions.has(session.id);
+    const destinations: ConversationMenuAction[] = chatProjects.filter(item => item.kind === "workspace" && item.path && item.id !== project.id)
+      .map(item => ({ label: item.name, icon: FolderOpen, run: () => { void moveSession(item.path); } }));
+    if (project.kind === "workspace" && !projectDirectories.some(path =>
+      normalizeWorkspacePath(path) === normalizeWorkspacePath(globalWorkspace))) {
+      destinations.push({ label: t("chat.unassignedProject"), run: () => { void moveSession(null); } });
+    }
+    async function moveSession(path: string | null) {
+      try {
+        await sessionsApi.setWorkspace(session.id, path);
+        dispatch(sessionsActions.updateSessionWorkspace({ id: session.id, workspace_root: path }));
+        if (session.id === displaySessionId) setWorkspaceDisplayOverride(null);
+      } catch (error) { setSendError(String(error)); }
+    }
+    const actions: ConversationMenuAction[] = [
+      { label: t("chat.sessionRename"), icon: Pencil, run: () => { setRenameError(""); setRenameTarget({ id: session.id, title }); } },
+      { label: t(pinned ? "chat.sessionUnpin" : "chat.sessionPin"), icon: pinned ? PinOff : Pin, run: () =>
+        setPinnedSessions(previous => { const next = new Set(previous); if (pinned) next.delete(session.id); else next.add(session.id); return next; }) },
+      { label: t("chat.sessionMarkUnread"), icon: Mail, disabled: busy, run: () => dispatch(chatActions.setSessionOutcome({ sessionId: session.id, outcome: "unread" })) },
+    ];
+    if (classifySession(session) === "chat") actions.push({
+      label: t("chat.sessionMove"), icon: FolderInput, disabled: busy || destinations.length === 0, items: destinations,
+    });
+    actions.push(
+      { label: t("chat.sessionCopyTitle"), icon: ClipboardCopy, run: () => { void navigator.clipboard.writeText(title).catch(error => setSendError(String(error))); } },
+      { label: t("chat.deleteChat"), icon: Trash2, danger: true, disabled: busy, run: () => setDeleteTarget({ id: session.id, title }) },
+    );
+    openMenu(event, actions);
+  }
+
+  async function confirmRenameSession(event: React.FormEvent) {
+    event.preventDefault();
+    const title = renameTarget?.title.trim();
+    if (!renameTarget || !title || renaming) return;
+    setRenaming(true);
+    setRenameError("");
+    try {
+      await sessionsApi.rename(renameTarget.id, title);
+      dispatch(sessionsActions.updateSessionTitle({ id: renameTarget.id, title }));
+      setRenameTarget(null);
+    } catch (error) {
+      setRenameError(String(error));
+    } finally {
+      setRenaming(false);
+    }
+  }
+
   const confirmDeleteSession = useCallback(async () => {
     if (!deleteTarget) return;
     try {
@@ -2639,7 +2730,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
         try {
           const session = await sessionsApi.create(t("chat.newChat"));
           createdSessionId = session.id;
-          const workspace = draftWorkspace || globalWorkspace;
+          const workspace = draftWorkspace;
           if (workspace) {
             await sessionsApi.setWorkspace(session.id, workspace);
             session.workspace_root = workspace;
@@ -2744,7 +2835,9 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   });
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    const shortcut = composerShortcut(e.nativeEvent, composingInput.current);
+    if (shortcut === "ime") return;
+    if (shortcut === "send") {
       e.preventDefault();
       if (chatInputHistoryScope) resetInputHistoryNav(chatInputHistoryScope);
       handleSend();
@@ -2849,6 +2942,8 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
             onFocusChat?.();
           }}
           onDelete={requestDeleteSession}
+          onSessionMenu={showSessionMenu}
+          pinned={pinnedSessions}
           onRemoveProject={setProjectRemoveTarget}
           onCreateProject={() => {
             setProjectName("");
@@ -2866,7 +2961,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   return (
     <>
       {sessionRail}
-      {conversationMenu && <ConversationContextMenu {...conversationMenu} onClose={closeConversationMenu} />}
+      {conversationMenu && <ConversationContextMenu key={`${conversationMenu.x}:${conversationMenu.y}`} {...conversationMenu} onClose={closeConversationMenu} />}
       <div
         ref={chatLayoutRef}
         className={`chat-layout${workbenchOpen ? " workbench-open" : ""}`}
@@ -2878,13 +2973,13 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
             <span>{kindLabel(sessionFilter)}</span>
             {displaySession && <strong>{displaySession.title?.replace(/^Piscis CLI/, "小亨 CLI") ?? t("chat.defaultTitle")}</strong>}
           </div>
-          {displaySessionId && (
+          {workbenchScope && (
             <button
               type="button"
               className={`chat-workbench-toggle${workbenchOpen ? " active" : ""}`}
               onClick={() => setWorkbenchOpenBySession((current) => ({
                 ...current,
-                [displaySessionId]: !workbenchOpen,
+                [workbenchScope]: !workbenchOpen,
               }))}
               aria-label={workbenchOpen ? t("chat.workbenchClose") : t("chat.workbenchOpen")}
               title={workbenchOpen ? t("chat.workbenchClose") : t("chat.workbenchOpen")}
@@ -2974,6 +3069,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                           <ArtifactQuickLinks
                             artifacts={activeArtifacts}
                             onOpen={openArtifactInWorkbench}
+                            onMenu={showFileMenu}
                           />
                         )}
                         {persistedAnnotations.length > 0 && (
@@ -3211,6 +3307,9 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
+                onCompositionStart={() => { composingInput.current = true; }}
+                onCompositionEnd={() => { composingInput.current = false; }}
+                onBlur={() => { composingInput.current = false; }}
                 onPaste={handlePaste}
                 placeholder={t("chat.inputPlaceholder")}
                 rows={3}
@@ -3340,7 +3439,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
         )}
       </div>
 
-      {displaySessionId && (
+      {workbenchScope && (
         <>
           {workbenchOpen && (
             <div
@@ -3361,12 +3460,13 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
             />
           )}
           <WorkbenchPanel
+            key={workbenchScope}
             open={workbenchOpen}
             width={workbenchWidth}
-            sessionId={displaySessionId}
-            workspaceRoot={displaySession?.workspace_root || globalWorkspace}
-            focusedArtifactId={focusedArtifactIdBySession[displaySessionId]}
-            artifacts={workbenchArtifacts}
+            sessionId={workbenchScope}
+            draft={!displaySessionId}
+            focusedArtifactId={displaySessionId ? focusedArtifactIdBySession[displaySessionId] : null}
+            artifacts={displaySessionId ? workbenchArtifacts : []}
             execution={executionModel}
             annotations={activeAnnotationDraft.items}
             focusedAnnotationId={focusedAnnotationId}
@@ -3374,14 +3474,33 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
             browserTarget={browserTarget}
             running={running}
             onStageAnnotation={stageAnnotation}
+            onArtifactMenu={showFileMenu}
             onClose={() => setWorkbenchOpenBySession((current) => ({
               ...current,
-              [displaySessionId]: false,
+              [workbenchScope]: false,
             }))}
           />
         </>
       )}
 
+      {renameTarget && (
+        <div className="permission-overlay" onClick={() => !renaming && setRenameTarget(null)}>
+          <form className="project-create-dialog" role="dialog" aria-modal="true" aria-labelledby="session-rename-title"
+            onClick={event => event.stopPropagation()} onSubmit={event => void confirmRenameSession(event)}
+            onKeyDown={event => { if (event.key === "Escape" && !renaming) setRenameTarget(null); }}>
+            <div className="project-create-heading"><Pencil size={17} /><h3 id="session-rename-title">{t("chat.sessionRename")}</h3></div>
+            <label htmlFor="session-rename-input">{t("chat.sessionTitle")}</label>
+            <input id="session-rename-input" autoFocus value={renameTarget.title} maxLength={120} disabled={renaming}
+              onFocus={event => event.currentTarget.select()}
+              onChange={event => setRenameTarget({ ...renameTarget, title: event.target.value })} />
+            {renameError && <p role="alert">{renameError}</p>}
+            <div className="project-create-actions">
+              <button type="button" className="btn btn-secondary" disabled={renaming} onClick={() => setRenameTarget(null)}>{t("common.cancel")}</button>
+              <button type="submit" className="btn btn-primary" disabled={renaming || !renameTarget.title.trim()}>{t("common.save")}</button>
+            </div>
+          </form>
+        </div>
+      )}
       {projectDialogOpen && (
         <div className="permission-overlay" onClick={() => !projectCreating && setProjectDialogOpen(false)}>
           <form
@@ -3744,7 +3863,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   );
 }
 
-import { linkifyPaths, stripSendMarkers, isLocalPath } from "../../utils/linkify";
+import { linkifyPaths, stripSendMarkers, isLocalPath, localFileKey, uriToNativePath } from "../../utils/linkify";
 
 function harmonyCutProjectIdFromHref(href: string | undefined): string | null {
   if (!href) return null;
@@ -3762,10 +3881,12 @@ function harmonyCutProjectIdFromHref(href: string | undefined): string | null {
   }
 }
 
-function ArtifactQuickLinks({ artifacts, onOpen }: {
+function ArtifactQuickLinks({ artifacts, onOpen, onMenu }: {
   artifacts: SessionArtifact[];
   onOpen: (uri: string) => void;
+  onMenu: OpenArtifactMenu;
 }) {
+  const { t } = useTranslation();
   const deliverables = artifacts.filter((artifact) => artifact.uri).slice(0, 6);
   if (deliverables.length === 0) return null;
 
@@ -3776,20 +3897,19 @@ function ArtifactQuickLinks({ artifacts, onOpen }: {
         <span>本轮成果</span>
       </div>
       {deliverables.map((artifact) => (
-        <button
-          key={artifact.id}
-          type="button"
-          className="message-artifact-link"
-          data-conversation-file={artifact.uri}
-          onClick={() => onOpen(artifact.uri!)}
-          title={artifact.uri!}
-        >
+        <div key={artifact.id} className="message-artifact-link-row" data-conversation-file={artifact.uri}
+          onContextMenu={event => { if (canUseFileMenu(artifact.uri)) onMenu(event, artifact.uri, "context"); }}>
+          <button type="button" className="message-artifact-link" onClick={() => onOpen(artifact.uri!)} title={artifact.uri!}>
           <FileText size={15} strokeWidth={1.8} />
           <span className="message-artifact-link-copy">
             <strong>{artifact.name}</strong>
             <small>{artifact.uri}</small>
           </span>
-        </button>
+          </button>
+          {canUseFileMenu(artifact.uri) && <button type="button" aria-haspopup="menu" className="artifact-action-trigger"
+            aria-label={`${t("chat.fileOpenWith")}: ${artifact.name}`} title={t("chat.fileOpenWith")}
+            onClick={event => onMenu(event, artifact.uri!, "open")}><ChevronDown size={15} /></button>}
+        </div>
       ))}
     </section>
   );

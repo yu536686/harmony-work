@@ -252,6 +252,8 @@ export const chatApi = {
     invoke<ArtifactPreviewPayload>("get_artifact_preview", { sessionId, uri, ...(allowNetwork ? { allowNetwork: true } : {}), ...(allowDirectory ? { allowDirectory: true } : {}) }),
   saveArtifactCopy: (sessionId: string, uri: string, destination: string) =>
     invoke<number>("save_artifact_copy", { sessionId, uri, destination }),
+  artifactFileAction: (sessionId: string, uri: string, action: "open" | "open_with" | "reveal" | "copy_file") =>
+    invoke<void>("artifact_file_action", { sessionId, uri, action }),
   onEvent: (sessionId: string, handler: (event: AgentEventType) => void): Promise<UnlistenFn> =>
     listen<AgentEventType>(`agent_event_${sessionId}`, (e) => handler(e.payload)),
 };

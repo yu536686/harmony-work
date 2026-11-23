@@ -8,9 +8,10 @@
 //!   loops, and the `invoke_handler!` command registration
 
 pub mod bootstrap;
-mod external_open;
+pub(crate) mod external_open;
 pub mod headless;
 pub mod logging;
+pub(crate) mod main_window;
 pub mod markers;
 pub mod shutdown;
 

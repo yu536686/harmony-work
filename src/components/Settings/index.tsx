@@ -776,6 +776,7 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
     : globalProviderMeta.baseUrl;
   const globalModelOptions = uniqStrings([
     form.model,
+    ...(form.provider === "deepseek" ? ["deepseek-flash", "deepseek-v4-pro"] : []),
     ...(form.enabled_models ?? []),
     ...(form.available_models ?? []),
   ]);
@@ -1055,7 +1056,8 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
               setForm((prev) => ({
                 ...prev,
                 provider: next,
-                model: prev.model || meta.placeholder,
+                model: next === "deepseek" ? "deepseek-flash"
+                  : prev.provider === "deepseek" ? meta.placeholder : prev.model || meta.placeholder,
                 enabled_models: prev.enabled_models ?? [],
                 available_models: prev.available_models ?? [],
                 custom_base_url: next === "custom" ? prev.custom_base_url : prev.custom_base_url,

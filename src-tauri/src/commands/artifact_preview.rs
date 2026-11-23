@@ -1,5 +1,5 @@
 use crate::store::AppState;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
     io::Read,
@@ -94,6 +94,38 @@ fn classify_path(path: &Path) -> (ArtifactPreviewKind, Option<&'static str>) {
 
 fn is_within_workspace(file: &Path, workspace: &Path) -> bool {
     file.starts_with(workspace)
+}
+
+fn validated_local_file(
+    source: &Path,
+    workspace_root: &str,
+    allow_outside_workspace: bool,
+) -> Result<PathBuf, String> {
+    if !source.is_absolute() {
+        return Err("成果必须使用本地绝对路径。".into());
+    }
+    #[cfg(windows)]
+    if !matches!(source.components().next(), Some(std::path::Component::Prefix(prefix))
+        if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
+    {
+        return Err("此操作仅支持本机磁盘文件。".into());
+    }
+    let path = source.canonicalize()
+        .map_err(|error| format!("成果文件不存在或无法访问：{error}"))?;
+    if !path.is_file() {
+        return Err("成果路径不是文件。".into());
+    }
+    if !allow_outside_workspace {
+        if workspace_root.trim().is_empty() {
+            return Err("尚未配置工作区，无法安全访问成果文件。".into());
+        }
+        let root = Path::new(workspace_root).canonicalize()
+            .map_err(|error| format!("工作区路径不可用：{error}"))?;
+        if !is_within_workspace(&path, &root) {
+            return Err("该成果位于工作区之外。请将文件移入工作区，或在设置中明确启用“允许访问工作区以外的文件”。".into());
+        }
+    }
+    Ok(path)
 }
 
 pub(crate) fn read_artifact_preview(
@@ -341,6 +373,134 @@ pub async fn save_artifact_copy(
     save_artifact_copy_to(&uri, &destination, workspace_root, allow_outside_workspace)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactFileAction {
+    Open,
+    OpenWith,
+    Reveal,
+    CopyFile,
+}
+
+#[tauri::command]
+pub async fn artifact_file_action(
+    main: tauri::Webview,
+    state: State<'_, AppState>,
+    session_id: String,
+    uri: String,
+    action: ArtifactFileAction,
+) -> Result<(), String> {
+    if main.label() != "main" || main.window().label() != "main" {
+        return Err("文件操作仅限主窗口。".into());
+    }
+    let (global_workspace, global_outside) = {
+        let settings = state.settings.lock().await;
+        (settings.workspace_root.clone(), settings.allow_outside_workspace)
+    };
+    let session = state.db.lock().await.get_session(&session_id)
+        .map_err(|error| error.to_string())?.ok_or("会话不存在。")?;
+    let root = session.workspace_root.as_deref().filter(|root| !root.trim().is_empty())
+        .unwrap_or(&global_workspace);
+    let local = local_path_from_uri(&uri)?.ok_or("此操作仅支持本地文件。")?;
+    let path = validated_local_file(&local, root, session.allow_outside_workspace.unwrap_or(global_outside))?;
+    #[cfg(windows)]
+    {
+        let dos = path.to_str().ok_or("文件名编码无效。")?;
+        let dos = dos.strip_prefix("\\\\?\\").unwrap_or(dos);
+        if !dos.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            || dos.as_bytes().get(1) != Some(&b':')
+        {
+            return Err("此操作仅支持本机磁盘文件。".into());
+        }
+        let dos = dos.to_string();
+        let window = main.window();
+        let (send, receive) = tokio::sync::oneshot::channel();
+        main.run_on_main_thread(move || {
+            let result = window.hwnd().map_err(|error| error.to_string())
+                .and_then(|hwnd| windows_file_action(windows::Win32::Foundation::HWND(hwnd.0), &dos, action));
+            let _ = send.send(result);
+        }).map_err(|error| error.to_string())?;
+        receive.await.map_err(|_| "系统未完成文件操作。".to_string())?
+    }
+    #[cfg(not(windows))]
+    match action {
+        ArtifactFileAction::Open => crate::app::external_open::open(path.to_str().ok_or("文件名编码无效。")?),
+        ArtifactFileAction::Reveal => {
+            #[cfg(target_os = "macos")]
+            return crate::process::std_command("open").arg("-R").arg(path)
+                .spawn().map(|_| ()).map_err(|error| error.to_string());
+            #[cfg(not(target_os = "macos"))]
+            crate::app::external_open::open(path.parent().and_then(Path::to_str).ok_or("找不到文件目录。")?)
+        }
+        ArtifactFileAction::OpenWith | ArtifactFileAction::CopyFile => Err("此平台不支持该操作。".into()),
+    }
+}
+
+#[cfg(windows)]
+fn windows_file_action(
+    owner: windows::Win32::Foundation::HWND,
+    path: &str,
+    action: ArtifactFileAction,
+) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{
+        SHOpenFolderAndSelectItems, SHOpenWithDialog, SHParseDisplayName, OAIF_EXEC, OPENASINFO,
+    };
+    let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    let target = PCWSTR(wide.as_ptr());
+    match action {
+        ArtifactFileAction::Open => crate::app::external_open::open(path),
+        ArtifactFileAction::OpenWith => {
+            let result = unsafe {
+                SHOpenWithDialog(owner, &OPENASINFO { pcszFile: target, pcszClass: PCWSTR::null(), oaifInFlags: OAIF_EXEC })
+            };
+            match result {
+                Err(error) if error.code().0 as u32 == 0x800704c7 => Ok(()),
+                result => result.map_err(|error| error.to_string()),
+            }
+        }
+        ArtifactFileAction::Reveal => unsafe {
+            let mut item = std::ptr::null_mut();
+            SHParseDisplayName(target, None, &mut item, 0, None).map_err(|error| error.to_string())?;
+            let result = SHOpenFolderAndSelectItems(item, None, 0);
+            CoTaskMemFree(Some(item.cast()));
+            result.map_err(|error| error.to_string())
+        },
+        ArtifactFileAction::CopyFile => copy_windows_file(owner, &wide),
+    }
+}
+
+#[cfg(windows)]
+fn copy_windows_file(owner: windows::Win32::Foundation::HWND, terminated: &[u16]) -> Result<(), String> {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT};
+    use windows::Win32::UI::Shell::DROPFILES;
+
+    let offset = std::mem::size_of::<DROPFILES>();
+    let allocation = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, offset + (terminated.len() + 1) * 2) }
+        .map_err(|error| error.to_string())?;
+    let result = (|| unsafe {
+        let memory = GlobalLock(allocation).cast::<u8>();
+        if memory.is_null() {
+            return Err("无法分配文件剪贴板。".to_string());
+        }
+        let header = DROPFILES { pFiles: offset as u32, fWide: true.into(), ..Default::default() };
+        std::ptr::write_unaligned(memory.cast::<DROPFILES>(), header);
+        std::ptr::copy_nonoverlapping(terminated.as_ptr(), memory.add(offset).cast::<u16>(), terminated.len());
+        let _ = GlobalUnlock(allocation);
+        OpenClipboard(owner).map_err(|error| error.to_string())?;
+        let copied = EmptyClipboard().and_then(|_| SetClipboardData(15, HANDLE(allocation.0)));
+        let _ = CloseClipboard();
+        copied.map(|_| ()).map_err(|error| error.to_string())
+    })();
+    if result.is_err() {
+        unsafe { let _ = GlobalFree(allocation); }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,6 +522,22 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn file_commands_require_a_regular_file_under_the_session_policy() {
+        let tree = TestTree::create();
+        let workspace = tree.0.join("workspace");
+        let inside = workspace.join("report & draft.txt");
+        let outside = tree.0.join("outside").join("report.txt");
+        fs::write(&inside, "inside").unwrap();
+        fs::write(&outside, "outside").unwrap();
+        let root = workspace.to_str().unwrap();
+        assert!(validated_local_file(&inside, root, false).is_ok());
+        assert!(validated_local_file(&outside, root, false).is_err());
+        assert!(validated_local_file(&outside, root, true).is_ok());
+        assert!(validated_local_file(&workspace, root, true).is_err());
+        assert!(validated_local_file(Path::new("relative.txt"), root, true).is_err());
     }
 
     #[test]

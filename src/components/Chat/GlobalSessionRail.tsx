@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, CircleAlert, Folder, FolderPlus, LoaderCircle, Smartphone, Trash2 } from "lucide-react";
+import { ChevronRight, CircleAlert, Ellipsis, Folder, FolderPlus, LoaderCircle, Pin, Smartphone, Trash2 } from "lucide-react";
 import type { ChatProject } from "../../utils/chatProjects";
+import type { Session } from "../../services/tauri";
 import SidebarSection, { SidebarDisclosure } from "../SidebarSection";
 
 interface GlobalSessionRailProps {
@@ -14,6 +15,8 @@ interface GlobalSessionRailProps {
   onProjectSelect: (project: ChatProject) => void;
   onSelect: (id: string) => void;
   onDelete: (event: React.MouseEvent, id: string, title: string) => void;
+  onSessionMenu?: (event: React.MouseEvent<HTMLElement>, session: Session, project: ChatProject) => void;
+  pinned?: ReadonlySet<string>;
   onRemoveProject: (project: ChatProject) => void;
   onCreateProject: () => void;
   t: (key: string, options?: Record<string, unknown>) => string;
@@ -31,6 +34,8 @@ export default function GlobalSessionRail({
   onProjectSelect,
   onSelect,
   onDelete,
+  onSessionMenu,
+  pinned,
   onRemoveProject,
   onCreateProject,
   t,
@@ -75,6 +80,7 @@ export default function GlobalSessionRail({
         {projects.map((project) => {
           const isExpanded = expanded.has(project.id);
           const isActive = project.id === activeProjectId;
+          const rows = pinned ? [...project.sessions].sort((a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id))) : project.sessions;
           return (
             <div key={project.id} className="project-tree-group" role="treeitem" aria-expanded={isExpanded}>
               <div className="project-tree-folder-row">
@@ -107,8 +113,9 @@ export default function GlobalSessionRail({
               </div>
               <SidebarDisclosure expanded={isExpanded}>
                 <div className="project-tree-children" role="group">
-                  {project.sessions.map((session) => (
-                    <div key={session.id} className={`project-session-row ${session.id === activeSessionId ? "active" : ""}`}>
+                  {rows.map((session) => (
+                    <div key={session.id} className={`project-session-row ${session.id === activeSessionId ? "active" : ""}`}
+                      onContextMenu={event => onSessionMenu?.(event, session, project)}>
                       <button
                         type="button"
                         className="project-session-select"
@@ -123,18 +130,19 @@ export default function GlobalSessionRail({
                             <CircleAlert className="project-session-error" size={12} strokeWidth={2.2} />
                           ) : outcomesBySession[session.id] === "unread" ? (
                             <span className="project-session-unread" />
-                          ) : null}
+                          ) : pinned?.has(session.id) ? <Pin size={12} /> : null}
                         </span>
                         <span>{session.title || t("chat.defaultTitle")}</span>{session.source === "mobile" && <small className="mobile-source-badge"><Smartphone size={10} /> 手机端</small>}
                       </button>
                       <button
                         type="button"
                         className="project-session-delete"
-                        aria-label={t("chat.deleteChat")}
-                        title={t("chat.deleteChat")}
-                        onClick={(event) => onDelete(event, session.id, session.title || t("chat.defaultTitle"))}
+                        aria-label={t(onSessionMenu ? "chat.sessionMenu" : "chat.deleteChat")}
+                        title={t(onSessionMenu ? "chat.sessionMenu" : "chat.deleteChat")}
+                        aria-haspopup={onSessionMenu ? "menu" : undefined}
+                        onClick={(event) => onSessionMenu ? onSessionMenu(event, session, project) : onDelete(event, session.id, session.title || t("chat.defaultTitle"))}
                       >
-                        <Trash2 size={12} strokeWidth={1.8} />
+                        {onSessionMenu ? <Ellipsis size={15} /> : <Trash2 size={12} strokeWidth={1.8} />}
                       </button>
                     </div>
                   ))}

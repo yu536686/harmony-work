@@ -307,11 +307,11 @@ mod cancellation {
     fn fixture(phase: &str, response: &str) -> (CodexRuntimeState, PathBuf) {
         let root = std::env::temp_dir().join(format!("runtime-race-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
-        let script = root.join("codex.cjs");
-        let program = r#"#!/usr/bin/env node
-const fs = require('fs');
+        let launcher = root.join("codex");
+        let script = launcher.with_extension("cjs");
+        let program = r#"const fs = require('fs');
 const root = __dirname;
-if (process.argv.includes('--version')) { console.log('codex-cli 0.156.1'); process.exit(0); }
+if (process.argv.includes('--version')) { console.log('codex-cli 0.171.0'); process.exit(0); }
 if (process.argv[2] === 'exec') {
   process.stdin.resume();
   process.stdin.on('end', () => {
@@ -359,9 +359,14 @@ require('readline').createInterface({input:process.stdin}).on('line', async line
                 .replace("RESPONSE", response),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(
+            &launcher,
+            "#!/bin/sh\nexec \"${HARMONY_TEST_NODE:-node}\" \"$0.cjs\" \"$@\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
         let mut state = CodexRuntimeState::new(&root).unwrap();
-        state.executable_override = Some(script);
+        state.executable_override = Some(launcher);
         (state, root)
     }
 
@@ -961,8 +966,11 @@ require('readline').createInterface({input:process.stdin}).on('line', async line
         state.attach_usage_database(db.clone()).await;
         {
             let db = db.lock().await;
-            db.ensure_fixed_session("s", "A", "test").unwrap();
-            db.ensure_fixed_session("b", "B", "test").unwrap();
+            db.ensure_fixed_session("s", "A", "chat").unwrap();
+            db.ensure_fixed_session("b", "B", "chat").unwrap();
+            for id in ["s", "b"] {
+                db.set_session_workspace(id, root.to_str()).unwrap();
+            }
             let mut budget = db
                 .usage_overview("s", root.to_str().unwrap())
                 .unwrap()
@@ -1049,7 +1057,7 @@ require('readline').createInterface({input:process.stdin}).on('line', async line
         fs::remove_dir_all(root).unwrap();
         assert!(result.is_err());
         assert_eq!(
-            total.project_tokens, 7,
+            total.session_input_tokens + total.session_output_tokens, 7,
             "known headless usage disappeared on {phase}"
         );
     }

@@ -43,7 +43,7 @@ fn validated_target(input: &str) -> Result<String, String> {
     Ok(target.to_string())
 }
 
-pub(super) fn open(input: &str) -> Result<(), String> {
+pub(crate) fn open(input: &str) -> Result<(), String> {
     let target = validated_target(input)?;
     #[cfg(windows)]
     {

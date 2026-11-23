@@ -14,7 +14,7 @@ if (process.platform === "darwin") {
 
 const result = spawnSync("cargo", ["test", "--locked", "--lib"], {
   cwd: path.join(root, "src-tauri"),
-  env: { ...process.env, TAURI_CONFIG: JSON.stringify(tauriConfig) },
+  env: { ...process.env, TAURI_CONFIG: JSON.stringify(tauriConfig), HARMONY_TEST_NODE: process.execPath },
   stdio: "inherit",
 });
 

@@ -203,8 +203,8 @@ impl UpdateService {
 fn replace_state_file(temp: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
     std::fs::rename(temp, target)
 }
-fn main_only(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() != "main" {
+fn main_only(window: &tauri::Webview) -> Result<(), String> {
+    if window.label() != "main" || window.window().label() != "main" {
         Err("更新操作仅限主窗口".into())
     } else {
         Ok(())
@@ -359,7 +359,7 @@ async fn check(
 }
 #[tauri::command]
 pub fn update_status(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     service: tauri::State<'_, Arc<UpdateService>>,
 ) -> Result<UpdateSnapshot, String> {
     main_only(&window)?;
@@ -369,7 +369,7 @@ pub fn update_status(
 }
 #[tauri::command]
 pub async fn update_check(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: tauri::AppHandle,
     service: tauri::State<'_, Arc<UpdateService>>,
     manual: bool,
@@ -379,7 +379,7 @@ pub async fn update_check(
 }
 #[tauri::command]
 pub fn update_cancel(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     service: tauri::State<'_, Arc<UpdateService>>,
 ) -> Result<UpdateSnapshot, String> {
     main_only(&window)?;
@@ -392,7 +392,7 @@ pub fn update_cancel(
 }
 #[tauri::command]
 pub async fn update_set_channel(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: tauri::AppHandle,
     service: tauri::State<'_, Arc<UpdateService>>,
     channel: String,
@@ -432,7 +432,7 @@ pub async fn update_set_channel(
 }
 #[tauri::command]
 pub async fn update_install(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     app: tauri::AppHandle,
     service: tauri::State<'_, Arc<UpdateService>>,
     appearance: Option<UpdateAppearance>,
@@ -885,7 +885,7 @@ fn valid_health_target(install: &std::path::Path, target: &std::path::Path) -> b
 fn acknowledge_health(app: &tauri::AppHandle) {
     // Called from main-window IPC after the frontend initializes. Installer
     // environment is accepted only for its existing transaction under install.
-    if app.get_webview_window("main").is_none() {
+    if crate::app::main_window::get(app).is_none() {
         return;
     }
     if let (Ok(file), Ok(token), Ok(exe)) = (

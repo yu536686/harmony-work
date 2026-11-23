@@ -4,8 +4,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, it, vi } from "vitest";
 import UsageBudget from ".";
 
-const overview = (root: string) => ({ workspace_root: root, session_input_tokens: 80, session_output_tokens: 20, project_tokens: 100, session_count: 1, budget: { session_tokens: 0, project_tokens: 0 } });
+const overview = (root: string) => ({ workspace_root: root, has_project: true, session_input_tokens: 80, session_output_tokens: 20, project_tokens: 100, session_count: 1, budget: { session_tokens: 0, project_tokens: 0 } });
 beforeEach(() => vi.mocked(invoke).mockResolvedValue(overview("/project")));
+
+it("shows only the current conversation when the default workspace is not a project", async () => {
+  vi.mocked(invoke).mockResolvedValue({ ...overview("/default"), has_project: false, project_tokens: 76058657 });
+  render(<UsageBudget sessionId="A" />);
+  expect(await screen.findByText("80 Token")).toBeVisible();
+  expect(screen.queryByText("项目累计")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("项目 Token 上限")).not.toBeInTheDocument();
+});
 
 it("saves actual limits without inventing prices", async () => {
   render(<UsageBudget sessionId="A" />);

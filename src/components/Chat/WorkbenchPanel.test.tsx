@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -62,6 +62,17 @@ const execution: TurnExecutionModel = {
 };
 
 describe("WorkbenchPanel", () => {
+  it("offers a contextual file menu, an Open with dropdown, and Share", async () => {
+    const menu = vi.fn();
+    render(<WorkbenchPanel open sessionId="session-1" artifacts={[artifact]} execution={null}
+      onArtifactMenu={menu} onClose={vi.fn()} />);
+    fireEvent.contextMenu(screen.getByRole("button", { name: `打开 ${artifact.name}` }));
+    await userEvent.click(screen.getByRole("button", { name: `打开方式: ${artifact.name}` }));
+    await userEvent.click(screen.getByRole("button", { name: "分享文件" }));
+    expect(menu.mock.calls.map(([, uri, mode]) => [uri, mode])).toEqual([
+      [artifact.uri, "context"], [artifact.uri, "open"], [artifact.uri, "share"],
+    ]);
+  });
   beforeEach(() => {
     vi.mocked(invoke).mockResolvedValue({
       kind: "text",
@@ -73,18 +84,67 @@ describe("WorkbenchPanel", () => {
     });
   });
 
-  it("opens persisted file changes and actual usage from dedicated tabs", async () => {
+  it("resolves an encoded Windows delivery link to its registered workbench artifact", async () => {
+    render(<WorkbenchPanel open sessionId="session-1" artifacts={[artifact, secondArtifact]} execution={null}
+      focusedArtifactUri="file:///e:/workspace/%E4%B8%83%E5%A4%95%E9%97%A8%E5%BA%97%E6%89%A7%E8%A1%8C%E6%B8%85%E5%8D%95.pdf"
+      onClose={vi.fn()} />);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_artifact_preview", {
+      sessionId: "session-1", uri: secondArtifact.uri,
+    }));
+    expect(screen.getByRole("tab", { name: secondArtifact.name })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("navigates typed URLs in a Windows child WebView and keeps tabs when hidden", async () => {
+    const spy = vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Windows");
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      left: 600, right: 1000, top: 160, bottom: 660, x: 600, y: 160,
+      width: 400, height: 500, toJSON: () => ({}),
+    });
+    const props = { sessionId: "workbench-draft", draft: true, artifacts: [], execution: null, onClose: vi.fn() };
+    try {
+      const { container, rerender } = render(<WorkbenchPanel {...props} open />);
+      await userEvent.type(screen.getByRole("textbox", { name: "输入网址" }), "example.com/product{Enter}");
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith("sync_workbench_browser", {
+        surface: expect.objectContaining({ url: "https://example.com/product", bounds: { x: 600, y: 160, width: 400, height: 500 } }),
+      }));
+      expect(container.querySelector("iframe")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "新建标签页" }));
+      const tabs = screen.getByRole("tablist", { name: "浏览器标签" });
+      expect(within(tabs).getAllByRole("tab")).toHaveLength(2);
+      rerender(<WorkbenchPanel {...props} open={false} />);
+      await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("sync_workbench_browser", { surface: null }));
+      rerender(<WorkbenchPanel {...props} open />);
+      expect(within(tabs).getAllByRole("tab")).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+      rect.mockRestore();
+    }
+  });
+
+  it("keeps only browser, artifacts, usage and terminal in the workbench", async () => {
     vi.mocked(invoke).mockImplementation(async command => {
-      if (command === "journal_review") return { turnKey: null, status: "empty", captureError: null, captureActive: false, turns: [], changes: [], warnings: [] };
       if (command === "usage_get") return { workspace_root: "E:/workspace", session_input_tokens: 12, session_output_tokens: 8, project_tokens: 20, session_count: 1, budget: { session_tokens: 0, project_tokens: 0 } };
       return {};
     });
-    render(<WorkbenchPanel open sessionId="session-1" workspaceRoot="E:/workspace" artifacts={[]} execution={execution} onClose={vi.fn()} />);
-    await userEvent.click(screen.getByRole("tab", { name: "文件变更" }));
-    expect(await screen.findByText("暂无已捕获的轮次")).toBeVisible();
-    expect(invoke).toHaveBeenCalledWith("journal_review", { sessionId: "session-1", workspaceRoot: "E:/workspace", turnKey: null });
+    render(<WorkbenchPanel open sessionId="session-1" artifacts={[]} execution={execution} onClose={vi.fn()} />);
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["浏览器", "成果", "用量", "终端"]);
     await userEvent.click(screen.getByRole("tab", { name: "用量" }));
     expect(await screen.findByText("12 Token")).toBeVisible();
+  });
+
+  it("reopens a closed PDF browser tab from the artifacts view", async () => {
+    const spy = vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Windows");
+    try {
+      render(<WorkbenchPanel open sessionId="session-1" artifacts={[secondArtifact]} execution={null} onClose={vi.fn()} />);
+      await userEvent.click(screen.getByRole("button", { name: "在浏览器标签中打开" }));
+      expect(screen.getByRole("tab", { name: secondArtifact.name })).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "关闭标签页" }));
+      await userEvent.click(screen.getByRole("tab", { name: "成果" }));
+      await userEvent.click(screen.getByRole("button", { name: "在浏览器标签中打开" }));
+      expect(screen.getByRole("tab", { name: secondArtifact.name })).toBeVisible();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("默认展示成果，并可切换到终端记录", async () => {
@@ -147,7 +207,7 @@ describe("WorkbenchPanel", () => {
     });
   });
 
-  it("展示结构化摘要和浏览器目标", async () => {
+  it("展示浏览器执行步骤的目标", async () => {
     render(
       <WorkbenchPanel
         open
@@ -157,10 +217,6 @@ describe("WorkbenchPanel", () => {
         onClose={vi.fn()}
       />,
     );
-
-    await userEvent.click(screen.getByRole("tab", { name: "摘要" }));
-    expect(screen.getByText("生成推广方案")).toBeVisible();
-    expect(screen.getByText("任务已完成")).toBeVisible();
 
     await userEvent.click(screen.getByRole("tab", { name: "浏览器" }));
     expect(screen.getByText("https://example.com/watch")).toBeVisible();
@@ -305,7 +361,7 @@ describe("WorkbenchPanel", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(container).toBeEmptyDOMElement();
+    expect(container.querySelector("aside")).toHaveAttribute("hidden");
   });
 
   it("空成果和预览失败都保留在可滚动的工作台内容区域", async () => {

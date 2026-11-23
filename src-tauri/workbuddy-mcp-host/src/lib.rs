@@ -17,6 +17,8 @@ mod office;
 mod process;
 mod skills;
 mod staffdeck;
+#[cfg(any(windows, test))]
+mod web_search;
 #[path = "../../src/store/vector.rs"]
 mod vector;
 #[path = "../../src/store/secrets.rs"]
@@ -128,7 +130,7 @@ fn initialize_result(request: &Value) -> Value {
     })
 }
 
-fn tool_definitions(_context: &HostContext) -> Vec<Value> {
+fn tool_definitions(context: &HostContext) -> Vec<Value> {
     let mut tools = vec![
         json!({
             "name": "memory_search",
@@ -179,6 +181,12 @@ fn tool_definitions(_context: &HostContext) -> Vec<Value> {
     tools.extend(im::tool_definitions());
     tools.extend(skills::tool_definitions());
     tools.extend(staffdeck::tool_definitions());
+    #[cfg(any(windows, test))]
+    if web_search::enabled(context) {
+        tools.push(web_search::tool_definition());
+    }
+    #[cfg(not(any(windows, test)))]
+    let _ = context;
     // Codex can cache this catalog before a mobile task injects its capability.
     // Keep discovery stable; call_tool still gates execution to the active task.
     tools.push(mobile_share::tool_definition());
@@ -242,6 +250,8 @@ async fn call_tool(context: &HostContext, params: &Value) -> Result<Value> {
         _ if im::handles(name) => im::call(context, name, arguments).await,
         _ if skills::handles(name) => skills::call(context, name, arguments).await,
         _ if staffdeck::handles(name) => staffdeck::call(context, name, arguments),
+        #[cfg(any(windows, test))]
+        web_search::TOOL_NAME => web_search::call(context, arguments).await,
         "share_file" => mobile_share::call(context, arguments).await,
         _ => Err(anyhow!("Unknown WorkBuddy tool: {name}")),
     }
@@ -584,7 +594,7 @@ pub fn ensure_parent(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn test_context() -> (HostContext, PathBuf) {
+    pub(super) fn test_context() -> (HostContext, PathBuf) {
         let root = std::env::temp_dir().join(format!("workbuddy-mcp-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).expect("create test root");
         (
@@ -636,6 +646,7 @@ mod tests {
         assert!(names.contains(&"harvis_music_generate"));
         assert!(names.contains(&"harvis_job_status"));
         assert!(names.contains(&"harvis_save_result"));
+        assert!(names.contains(&"harmony_web_search"));
         assert!(names.contains(&"skill_market_search"));
         assert!(names.contains(&"skill_install"));
         assert!(names.contains(&"skill_set_enabled"));
@@ -644,6 +655,25 @@ mod tests {
         assert!(names.contains(&"staff_task_create"));
         assert!(names.contains(&"staff_task_update"));
         std::fs::remove_dir_all(root).expect("remove test root");
+    }
+
+    #[tokio::test]
+    async fn web_search_respects_the_existing_builtin_switch() {
+        let (context, root) = test_context();
+        std::fs::write(
+            root.join("config.json"),
+            r#"{"builtin_tool_enabled":{"web_search":false}}"#,
+        ).unwrap();
+        let listed = handle_request(&context, &request(1, "tools/list", json!({})))
+            .await.unwrap();
+        assert!(!listed["result"]["tools"].as_array().unwrap().iter()
+            .any(|tool| tool["name"] == "harmony_web_search"));
+        let called = handle_request(&context, &request(2, "tools/call", json!({
+            "name":"harmony_web_search", "arguments":{"query":"public product specifications"}
+        }))).await.unwrap();
+        assert_eq!(called["result"]["isError"], true);
+        assert!(called["result"]["content"][0]["text"].as_str().unwrap().contains("关闭"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

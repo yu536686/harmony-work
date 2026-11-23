@@ -306,7 +306,7 @@ fn run_impl() {
         builder = builder.plugin(
             tauri_plugin_single_instance::Builder::new()
                 .callback(|app, _args, _cwd| {
-                    if let Some(win) = app.get_webview_window("main") {
+                    if let Some(win) = super::main_window::get(app) {
                         let _ = win.show();
                         let _ = win.unminimize();
                         let _ = win.set_focus();
@@ -1057,7 +1057,7 @@ fn run_impl() {
                         .as_deref()
                         == Some("1")
                 {
-                    if let Some(main) = app.get_webview_window("main") {
+                    if let Some(main) = super::main_window::get(&app_handle) {
                         let _ = main.hide();
                     }
                 }
@@ -1164,7 +1164,7 @@ fn run_impl() {
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray_show" => {
-                if let Some(main) = app.get_webview_window("main") {
+                if let Some(main) = super::main_window::get(app) {
                     let _ = main.show();
                     let _ = main.set_focus();
                 }
@@ -1213,7 +1213,11 @@ fn run_impl() {
             crate::codex_runtime::service::codex_chat_cancel,
             commands::artifact_preview::get_artifact_preview,
             commands::artifact_preview::save_artifact_copy,
+            commands::artifact_preview::artifact_file_action,
             commands::usage_policy::usage_get,
+            commands::workbench_browser::open_workbench_browser,
+            commands::workbench_browser::sync_workbench_browser,
+            commands::workbench_browser::control_workbench_browser,
             commands::global_search::global_search,
             commands::usage_policy::usage_set_budget,
             // config/

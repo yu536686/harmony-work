@@ -109,9 +109,7 @@ pub async fn enter_unattended_im_mode(
     app: &AppHandle,
     state: &crate::store::AppState,
 ) -> Result<(), String> {
-    let main = app
-        .get_webview_window("main")
-        .ok_or("Main window not found")?;
+    let main = crate::app::main_window::get(app).ok_or("Main window not found")?;
     let overlay = app
         .get_webview_window("overlay")
         .ok_or("Overlay window not found")?;
@@ -216,9 +214,7 @@ pub async fn set_window_theme_border(_app: AppHandle, theme: String) -> Result<(
 ///   2. Otherwise, center the overlay relative to the main window's current position.
 #[tauri::command]
 pub async fn enter_minimal_mode(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let main = app
-        .get_webview_window("main")
-        .ok_or("Main window not found")?;
+    let main = crate::app::main_window::get(&app).ok_or("Main window not found")?;
     let overlay = app
         .get_webview_window("overlay")
         .ok_or("Overlay window not found")?;
@@ -282,9 +278,7 @@ pub async fn enter_minimal_mode(app: AppHandle, state: State<'_, AppState>) -> R
 /// Exit minimal overlay mode: hide the HUD strip, show and focus the main window.
 #[tauri::command]
 pub async fn exit_minimal_mode(app: AppHandle) -> Result<(), String> {
-    let main = app
-        .get_webview_window("main")
-        .ok_or("Main window not found")?;
+    let main = crate::app::main_window::get(&app).ok_or("Main window not found")?;
 
     // Hide overlay if it exists (best-effort — might not exist in dev mode)
     if let Some(overlay) = app.get_webview_window("overlay") {

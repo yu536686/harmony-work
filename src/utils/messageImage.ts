@@ -1,4 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { localPathToUri } from "./linkify";
 
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/i;
 const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
@@ -19,7 +20,13 @@ function localImagePath(source: string): string | null {
   }
 }
 
-export function safeMessageUrl(url: string): string {
+export function safeMessageUrl(url: string, key?: string): string {
+  if (key !== "src" && (WINDOWS_PATH.test(url) || /^(?:[A-Za-z]:%(?:5c|2f)|%5c%5c)/i.test(url))) {
+    let path = url;
+    try { path = decodeURIComponent(url); } catch { /* A raw Windows filename can contain %. */ }
+    if (WINDOWS_PATH.test(path) && !/[\u0000-\u001f]/.test(path)) return localPathToUri(path);
+    return "";
+  }
   if (/^(?:https?:\/\/|mailto:|#|\/)/i.test(url) || !url.includes(":")) return url;
   if (WINDOWS_PATH.test(url) || /^file:\/\//i.test(url) || SAFE_DATA_IMAGE.test(url)) return url;
   return "";

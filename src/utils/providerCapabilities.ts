@@ -1,7 +1,10 @@
 export interface MainChatCapability { selectable: boolean; wireApi: "responses"; message: string }
 
 /** Main conversations use Codex Responses; vision/embedding adapters have their own contracts. */
-export function mainChatCapability(provider: string): MainChatCapability {
+export function mainChatCapability(provider: string, isWindows = /Windows/i.test(globalThis.navigator?.userAgent ?? "")): MainChatCapability {
+  if (provider === "deepseek" && isWindows) {
+    return { selectable: true, wireApi: "responses", message: "DeepSeek 官方 Responses 接口。使用官方 Key 和 deepseek-flash 可试用 Alpha Search，搜索由 DeepSeek 计费。" };
+  }
   if (provider === "harmony" || provider === "openai") {
     return { selectable: true, wireApi: "responses", message: "主会话使用 Responses API，请选择该接口支持的模型。" };
   }

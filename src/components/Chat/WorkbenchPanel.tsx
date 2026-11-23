@@ -1,28 +1,32 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  CheckCircle2,
   ExternalLink,
+  ChevronDown,
   FileOutput,
   FileText,
-  FileDiff,
   Gauge,
   Globe2,
-  ListChecks,
   MessageSquarePlus,
   PanelRightClose,
+  PanelTopOpen,
+  Share2,
   TerminalSquare,
 } from "lucide-react";
 import type { SessionArtifact } from "../../services/tauri";
 import type { ExecutionStep, TurnExecutionModel } from "./execution/types";
 import ArtifactPreview from "./ArtifactPreview";
-import FileReview from "../FileReview";
 import UsageBudget from "../UsageBudget";
 import BrowserAnnotationCanvas from "./BrowserAnnotationCanvas";
+import { supportsNativeWorkbenchBrowser } from "./workbenchBrowserBridge";
+import WorkbenchBrowser, { browserCanPreviewArtifact } from "./WorkbenchBrowser";
+import { openPath } from "../../services/tauri";
+import { localFileKey } from "../../utils/linkify";
+import { canUseFileMenu, type OpenArtifactMenu } from "./artifactFileMenu";
 import type { WorkbenchAnnotation } from "./annotation/types";
 import "./ConversationExperience.css";
 
-type WorkbenchTab = "artifacts" | "summary" | "browser" | "terminal" | "changes" | "usage";
+type WorkbenchTab = "artifacts" | "browser" | "terminal" | "usage";
 
 export interface WorkbenchBrowserTarget {
   id?: string;
@@ -34,7 +38,7 @@ interface WorkbenchPanelProps {
   open: boolean;
   width?: number;
   sessionId: string;
-  workspaceRoot?: string;
+  draft?: boolean;
   focusedArtifactId?: string | null;
   artifacts: SessionArtifact[];
   execution: TurnExecutionModel | null;
@@ -44,16 +48,15 @@ interface WorkbenchPanelProps {
   browserTarget?: WorkbenchBrowserTarget | null;
   running?: boolean;
   onStageAnnotation?: (annotation: WorkbenchAnnotation) => void;
+  onArtifactMenu?: OpenArtifactMenu;
   onClose: () => void;
 }
 
 const tabs: Array<{ id: WorkbenchTab; labelKey?: string; label?: string; icon: typeof FileOutput }> = [
-  { id: "artifacts", labelKey: "chat.workbenchArtifacts", icon: FileOutput },
-  { id: "summary", labelKey: "chat.workbenchSummary", icon: ListChecks },
   { id: "browser", labelKey: "chat.workbenchBrowser", icon: Globe2 },
-  { id: "terminal", labelKey: "chat.workbenchTerminal", icon: TerminalSquare },
-  { id: "changes", label: "文件变更", icon: FileDiff },
+  { id: "artifacts", labelKey: "chat.workbenchArtifacts", icon: FileOutput },
   { id: "usage", label: "用量", icon: Gauge },
+  { id: "terminal", labelKey: "chat.workbenchTerminal", icon: TerminalSquare },
 ];
 
 function recordValue(input: unknown, key: string): string | null {
@@ -72,10 +75,6 @@ function isTerminalStep(step: ExecutionStep): boolean {
   return name === "shell" || name.includes("powershell") || name.includes("terminal") || name.includes("exec_command");
 }
 
-function normalizeArtifactUri(uri: string): string {
-  return uri.trim().replace(/^file:\/\//i, "").replace(/\//g, "\\").toLowerCase();
-}
-
 function canAnnotateArtifact(artifact: SessionArtifact | null): boolean {
   if (!artifact) return false;
   if (["image", "html", "text", "code", "pdf"].includes(artifact.artifact_type)) return true;
@@ -86,7 +85,7 @@ export default function WorkbenchPanel({
   open,
   width,
   sessionId,
-  workspaceRoot = "",
+  draft = false,
   focusedArtifactId,
   artifacts,
   execution,
@@ -96,14 +95,18 @@ export default function WorkbenchPanel({
   browserTarget,
   running = false,
   onStageAnnotation = () => {},
+  onArtifactMenu,
   onClose,
 }: WorkbenchPanelProps) {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<WorkbenchTab>("artifacts");
+  const [activeTab, setActiveTab] = useState<WorkbenchTab>(() => draft && supportsNativeWorkbenchBrowser() ? "browser" : "artifacts");
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
   const [openedArtifactIds, setOpenedArtifactIds] = useState<string[]>([]);
   const [annotationMode, setAnnotationMode] = useState(false);
   const [browserAnnotationTargetId, setBrowserAnnotationTargetId] = useState<string | null>(null);
+  const [browserDocument, setBrowserDocument] = useState<SessionArtifact | null>(null);
+  const [browserError, setBrowserError] = useState("");
+  const nativeBrowser = supportsNativeWorkbenchBrowser();
   const [browserCommentStepId, setBrowserCommentStepId] = useState<string | null>(null);
   const [browserCommentAnnotationId, setBrowserCommentAnnotationId] = useState<string | null>(null);
   const [browserComment, setBrowserComment] = useState("");
@@ -141,13 +144,18 @@ export default function WorkbenchPanel({
   useEffect(() => {
     if (!focusedArtifactUri) return;
     const artifact = artifacts.find(
-      (item) => item.uri && normalizeArtifactUri(item.uri) === normalizeArtifactUri(focusedArtifactUri),
+      (item) => item.uri && localFileKey(item.uri) === localFileKey(focusedArtifactUri),
     );
     if (!artifact) return;
+    if (nativeBrowser && browserCanPreviewArtifact(artifact)) {
+      setBrowserDocument(artifact);
+      setActiveTab("browser");
+      return;
+    }
     setActiveTab("artifacts");
     setSelectedArtifactId(artifact.id);
     setOpenedArtifactIds((opened) => opened.includes(artifact.id) ? opened : [...opened, artifact.id]);
-  }, [artifacts, focusedArtifactUri]);
+  }, [artifacts, focusedArtifactUri, nativeBrowser]);
 
   useEffect(() => {
     if (!focusedArtifactId || !artifacts.some(item => item.id === focusedArtifactId)) return;
@@ -158,6 +166,7 @@ export default function WorkbenchPanel({
 
   useEffect(() => {
     if (browserTarget?.url) setActiveTab("browser");
+    setBrowserError("");
   }, [browserTarget?.url]);
 
   const selectedArtifact = artifacts.find((artifact) => artifact.id === selectedArtifactId) ?? null;
@@ -172,11 +181,10 @@ export default function WorkbenchPanel({
     setAnnotationMode(false);
   };
 
-  if (!open) return null;
-
   return (
     <aside
       className="workbench-panel"
+      hidden={!open}
       aria-label={t("chat.workbenchTitle")}
       style={width ? { width, minWidth: width, flexBasis: width } : undefined}
     >
@@ -217,20 +225,29 @@ export default function WorkbenchPanel({
         ))}
       </div>
 
-      <div className="workbench-content">
-        {activeTab === "changes" && <FileReview key={sessionId} sessionId={sessionId} workspaceRoot={workspaceRoot} refreshKey={running ? "running" : "idle"} />}
-        {activeTab === "usage" && <UsageBudget key={sessionId} sessionId={sessionId} />}
+      <div className={`workbench-content${nativeBrowser && activeTab === "browser" ? " workbench-content-native-browser" : ""}`}>
+        {nativeBrowser && <WorkbenchBrowser key={sessionId} visible={open && activeTab === "browser"}
+          sessionId={sessionId} target={browserTarget} documentTarget={browserDocument} artifacts={artifacts}
+          steps={browserSteps} running={running} canAnnotate={!draft} annotations={annotations}
+          focusedAnnotationId={focusedAnnotationId} onStageAnnotation={onStageAnnotation} />}
+        {activeTab === "usage" && (draft
+          ? <div className="workbench-empty">{t("chat.workbenchUsageEmpty")}</div>
+          : <UsageBudget key={sessionId} sessionId={sessionId} />)}
         {activeTab === "artifacts" && (
           artifacts.length > 0 ? (
             <>
               <div className="workbench-output-list" role="list" aria-label={t("chat.workbenchArtifactList")}>
                 {artifacts.map((artifact) => (
-                  <div className={`workbench-output-row${artifact.id === selectedArtifactId ? " active" : ""}`} role="listitem" key={artifact.id}>
+                  <div className={`workbench-output-row${artifact.id === selectedArtifactId ? " active" : ""}`} role="listitem" key={artifact.id}
+                    onContextMenu={event => { if (canUseFileMenu(artifact.uri)) onArtifactMenu?.(event, artifact.uri, "context"); }}>
                     <FileText size={16} />
                     <button type="button" onClick={() => openArtifact(artifact.id)} title={artifact.uri || artifact.name} aria-label={`打开 ${artifact.name}`}>
                       <strong>{artifact.name}</strong>
                       <span>{artifact.content_summary || artifact.artifact_type}</span>
                     </button>
+                    {onArtifactMenu && canUseFileMenu(artifact.uri) && <button type="button" className="artifact-action-trigger"
+                      aria-haspopup="menu" aria-label={`${t("chat.fileOpenWith")}: ${artifact.name}`} title={t("chat.fileOpenWith")}
+                      onClick={event => onArtifactMenu(event, artifact.uri!, "open")}><ChevronDown size={15} /></button>}
                   </div>
                 ))}
               </div>
@@ -259,7 +276,17 @@ export default function WorkbenchPanel({
                       <strong>{t("chat.workbenchArtifactPreview")}</strong>
                       <span>{selectedArtifact.content_summary || selectedArtifact.name}</span>
                     </div>
-                    {selectedArtifact.uri && (
+                    {nativeBrowser && browserCanPreviewArtifact(selectedArtifact) && (
+                      <button type="button" className="workbench-icon-button" onClick={() => { setBrowserDocument({ ...selectedArtifact }); setActiveTab("browser"); }}
+                        aria-label={t("chat.browserOpenDocument")} title={t("chat.browserOpenDocument")}><PanelTopOpen size={15} /></button>
+                    )}
+                    {onArtifactMenu && canUseFileMenu(selectedArtifact.uri) ? (
+                      <button type="button" className="workbench-icon-button" aria-haspopup="menu"
+                        aria-label={t("chat.fileShare")} title={t("chat.fileShare")}
+                        onClick={event => onArtifactMenu(event, selectedArtifact.uri!, "share")}>
+                        <Share2 size={15} />
+                      </button>
+                    ) : selectedArtifact.uri && (
                       <button type="button" className="workbench-icon-button" onClick={() => import("../../services/tauri").then(({ openPath }) => openPath(selectedArtifact.uri!))} aria-label={t("chat.workbenchOpenArtifact")} title={t("chat.workbenchOpenArtifact")}>
                         <ExternalLink size={15} />
                       </button>
@@ -280,30 +307,12 @@ export default function WorkbenchPanel({
           ) : <EmptyPanel icon={FileOutput} text={t("chat.workbenchNoArtifacts")} />
         )}
 
-        {activeTab === "summary" && (
-          execution ? (
-            <div className="workbench-summary">
-              {execution.finalText && <p className="workbench-final-summary">{execution.finalText}</p>}
-              {execution.plan.length > 0 && (
-                <ol>
-                  {execution.plan.map((item) => (
-                    <li key={item.id} className={`is-${item.status}`}>
-                      <CheckCircle2 size={15} />
-                      <span>{item.content}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-              {!execution.finalText && execution.plan.length === 0 && <EmptyPanel icon={ListChecks} text={t("chat.workbenchNoSummary")} />}
-            </div>
-          ) : <EmptyPanel icon={ListChecks} text={t("chat.workbenchNoSummary")} />
-        )}
-
-        {activeTab === "browser" && (
+        {!nativeBrowser && activeTab === "browser" && (
           browserTarget || browserSteps.length > 0 ? (
             <div className="workbench-log-list">
               {browserTarget && (() => {
                 const targetId = browserTarget.id ?? browserTarget.url;
+                const browserUrl = browserTarget.url;
                 return (
                   <section className="workbench-browser-preview">
                     <div className="workbench-log-title">
@@ -322,7 +331,14 @@ export default function WorkbenchPanel({
                         <span>{browserAnnotationTargetId === targetId ? t("chat.annotationActive") : t("chat.annotationStart")}</span>
                       </button>
                     </div>
-                    <div className="workbench-log-command">{browserTarget.url}</div>
+                    <div className="workbench-log-command">{browserUrl}</div>
+                    <div className="workbench-browser-actions">
+                      <button type="button" className="workbench-browser-annotation-button" onClick={() => {
+                        setBrowserError("");
+                        void openPath(browserUrl).catch(error => setBrowserError(String(error)));
+                      }}><ExternalLink size={14} />{t("chat.workbenchSystemBrowser")}</button>
+                    </div>
+                    {browserError && <p role="alert">{browserError}</p>}
                     <BrowserAnnotationCanvas
                       enabled={browserAnnotationTargetId === targetId && !running}
                       sessionId={sessionId}

@@ -71,17 +71,23 @@ test("Windows full installer resolves the Cargo target directory and retains PAT
   );
 });
 
-test("WPF bootstrapper declares the installer main window as its startup window", async () => {
-  const appXaml = await readFile(
-    new URL("../installer/WorkBuddyBootstrapper/App.xaml", import.meta.url),
-    "utf8",
-  );
-
+test("WPF bootstrapper opens its window for installation but exits before UI for updater preflight", async () => {
+  const [appXaml, appCode] = await Promise.all([
+    readFile(new URL("../installer/WorkBuddyBootstrapper/App.xaml", import.meta.url), "utf8"),
+    readFile(new URL("../installer/WorkBuddyBootstrapper/App.xaml.cs", import.meta.url), "utf8"),
+  ]);
+  assert.doesNotMatch(appXaml, /StartupUri=/, "WPF must not show a window during preflight");
   assert.match(
-    appXaml,
-    /StartupUri="MainWindow\.xaml"/,
-    "the bootstrapper must create MainWindow instead of remaining as a background process",
+    appCode,
+    /if \(e\.Args\.Length == 0\) \{\s*MainWindow = new MainWindow\(\);\s*MainWindow\.Show\(\);\s*return;/,
+    "launching the installer normally must still open MainWindow",
   );
+  assert.match(
+    appCode,
+    /invocation\.CheckTarget\(\);\s*if \(invocation\.IsPreflight\) \{\s*[^\n]*WarmUpAsync[^\n]*\n\s*Shutdown\(0\);\s*return;\s*\}\s*MainWindow = new MainWindow\(invocation\.InstallDirectory\);\s*MainWindow\.Show\(\);/,
+    "preflight must validate the target and exit before the full update UI opens",
+  );
+  assert.match(appCode, /catch \(Exception error\)[\s\S]*Shutdown\(2\);/, "failed validation must return a nonzero exit code");
 });
 
 test("WPF bootstrapper defers the large offline payload until after its window is visible", async () => {
@@ -182,7 +188,7 @@ test("full installer bundles the deep uninstaller and exposes an installed entry
   assert.match(cleanup, /卸载 Harmony Work\.lnk/);
 });
 
-test("Windows RC release metadata and full installer stay aligned without widening the light installer", async () => {
+test("Windows release metadata and full installer stay aligned without widening the light installer", async () => {
   const [packageJson, packageLock, tauriConfig, cargoToml, project, engine, stageScript, buildScript, cargoLock, uninstaller, lightScript] =
     await Promise.all([
       readFile(new URL("../package.json", import.meta.url), "utf8").then(JSON.parse),
@@ -199,7 +205,7 @@ test("Windows RC release metadata and full installer stay aligned without wideni
     ]);
 
   assert.equal(packageJson.name, "harmony-work");
-  assert.equal(packageJson.version, "2.0.0-rc1");
+  assert.equal(packageJson.version, "2.0.0");
   assert.equal(packageLock.version, packageJson.version);
   assert.equal(packageLock.packages[""].version, packageJson.version);
   assert.equal(tauriConfig.productName, "Harmony Work");

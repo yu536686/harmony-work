@@ -18,7 +18,8 @@ public sealed record InstallerOptions(
     string InstallDirectory,
     bool CreateDesktopShortcut,
     bool CreateStartMenuShortcut,
-    bool StartWithWindows);
+    bool StartWithWindows,
+    bool IsUpdate = false);
 
 public sealed record InstallProgress(int Percent, string Title, string Detail);
 
@@ -78,17 +79,23 @@ public sealed class InstallerEngine
         if (!HasWeComCliRuntime()) await Task.Run(() => InstallWeComCli(payloadRoot), cancellationToken);
 
         progress.Report(new(78, "正在安装 Harmony Work", ""));
-        await InstallApplicationAsync(payloadRoot, options.InstallDirectory, cancellationToken);
+        if (options.IsUpdate) await FullUpdateInvocation.WaitForApplicationExitAsync(options.InstallDirectory, cancellationToken);
+        await InstallApplicationAsync(payloadRoot, options.InstallDirectory, options.IsUpdate, cancellationToken);
 
         var applicationPath = Path.Combine(options.InstallDirectory, ApplicationExecutable);
         if (!File.Exists(applicationPath)) {
             throw new InvalidOperationException($"主程序安装完成后未找到：{applicationPath}");
         }
+        if (options.IsUpdate && FileVersionInfo.GetVersionInfo(applicationPath).ProductVersion?.Split('+')[0] != InstallerVersion) {
+            throw new InvalidOperationException("安装后的 Harmony Work 版本与更新包不一致。");
+        }
 
         progress.Report(new(90, "正在配置卸载工具", ""));
         var uninstallerPath = InstallDeepUninstaller(payloadRoot);
-        progress.Report(new(94, "正在创建快捷方式", ""));
-        ConfigureShortcuts(applicationPath, uninstallerPath, options);
+        if (!options.IsUpdate) {
+            progress.Report(new(94, "正在创建快捷方式", ""));
+            ConfigureShortcuts(applicationPath, uninstallerPath, options);
+        }
         WriteRuntimeMarker();
 
         progress.Report(new(100, "安装完成", ""));
@@ -288,12 +295,13 @@ public sealed class InstallerEngine
             "@echo off\r\n\"%~dp0..\\node\\node.exe\" \"%~dp0node_modules\\@wecom\\cli\\bin\\wecom.js\" %*\r\n");
     }
 
-    private static async Task InstallApplicationAsync(string payloadRoot, string installDirectory, CancellationToken cancellationToken)
+    private static async Task InstallApplicationAsync(string payloadRoot, string installDirectory, bool isUpdate, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(installDirectory);
         var installer = PayloadPath(payloadRoot, "app", InnerInstallerName);
         // NSIS /D 必须是最后一个参数，且值不能加引号（即使路径含空格）
-        await RunProcessAsync(installer, $"/S /D={installDirectory}", cancellationToken);
+        var mode = isUpdate ? "/S /UPDATE" : "/S";
+        await RunProcessAsync(installer, $"{mode} /D={installDirectory}", cancellationToken);
     }
 
     private string InstallDeepUninstaller(string payloadRoot)

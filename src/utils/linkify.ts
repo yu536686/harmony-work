@@ -14,11 +14,12 @@ const BACKTICK_PATH_RE =
 // Splits text on existing markdown links so we can skip already-linked segments
 const EXISTING_LINK_RE = /(\[[^\]]*\]\([^)]*\))/g;
 
-function pathToUri(p: string): string {
+export function localPathToUri(p: string): string {
   const forward = p.replace(/\\/g, "/");
+  const encoded = encodeURI(forward).replace(/[?#]/g, character => encodeURIComponent(character));
   return forward.startsWith("//")
-    ? `file:${encodeURI(forward)}`
-    : `file:///${encodeURI(forward.replace(/^\//, ""))}`;
+    ? `file:${encoded}`
+    : `file:///${encoded.replace(/^\//, "")}`;
 }
 
 /**
@@ -34,7 +35,7 @@ export function linkifyPaths(text: string): string {
       if (i % 2 === 1) return part; // already a markdown link — leave alone
       return part.replace(
         BACKTICK_PATH_RE,
-        (_m, p) => `[${p}](${pathToUri(p)})`,
+        (_m, p) => `[${p}](${localPathToUri(p)})`,
       );
     })
     .join("");
@@ -46,7 +47,7 @@ export function linkifyPaths(text: string): string {
       if (i % 2 === 1) return part;
       return part.replace(
         LOCAL_PATH_RE,
-        (match) => `[${match}](${pathToUri(match)})`,
+        (match) => `[${match}](${localPathToUri(match)})`,
       );
     })
     .join("");
@@ -82,17 +83,20 @@ export function isLocalPath(href: string | undefined): boolean {
  * but native paths are more reliable (avoids encoding issues).
  */
 export function uriToNativePath(uri: string): string {
-  if (uri.startsWith("file:///")) {
-    // file:///C:/Users/... → C:\Users\...
-    const decoded = decodeURIComponent(uri.slice(8));
-    // On Windows keep backslashes; on Unix keep forward slashes
-    return decoded.includes("\\") || /^[A-Za-z]:/.test(decoded)
-      ? decoded.replace(/\//g, "\\")
-      : decoded;
+  if (/^file:\/\//i.test(uri)) {
+    try {
+      const url = new URL(uri);
+      const path = decodeURIComponent(url.pathname);
+      if (url.hostname) return `\\\\${url.hostname}${path.replace(/\//g, "\\")}`;
+      return /^\/[A-Za-z]:\//.test(path) ? path.slice(1).replace(/\//g, "\\") : path;
+    } catch {
+      return uri;
+    }
   }
-  if (uri.startsWith("file://")) {
-    return decodeURIComponent(uri.slice(7));
-  }
-  // Already a native path
   return uri;
+}
+
+export function localFileKey(reference: string): string {
+  const path = uriToNativePath(reference.trim());
+  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path) ? path.replace(/\//g, "\\").toLowerCase() : path;
 }

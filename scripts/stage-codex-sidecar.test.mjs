@@ -26,3 +26,9 @@ test("stages the sidecar under the Tauri resource tree", () => {
 test("rejects an unsupported target", () => {
   assert.throws(() => codexTarget("freebsd", "x64"), /Unsupported Codex sidecar target/);
 });
+
+test("resolves the Windows binary inside the complete vendor layout", () => {
+  const { source, destination } = codexSidecarPaths("win32", "x64");
+  assert.match(source.replaceAll("\\", "/"), /x86_64-pc-windows-msvc\/bin\/codex\.exe$/);
+  assert.match(destination.replaceAll("\\", "/"), /resources\/codex\/bin\/codex\.exe$/);
+});

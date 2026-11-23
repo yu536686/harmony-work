@@ -33,7 +33,7 @@ test("conversation annotation and narrow workbench rules remain bounded", async 
   ]);
 
   assert.match(css, /\.annotation-popover\s*\{[\s\S]*?width:\s*min\(248px,\s*calc\(100% - 16px\)\)/);
-  assert.match(css, /@media \(max-width: 980px\)\s*\{[\s\S]*?\.workbench-panel\s*\{[\s\S]*?width:\s*min\(440px,\s*92vw\)(?:\s*!important)?;[\s\S]*?min-width:\s*0(?:\s*!important)?;/);
+  assert.match(css, /@media \(width < 980px\)\s*\{[\s\S]*?\.workbench-panel\s*\{[\s\S]*?width:\s*min\(440px,\s*92vw\)(?:\s*!important)?;[\s\S]*?min-width:\s*0(?:\s*!important)?;/);
   assert.match(runtime, /const MAX_ANNOTATION_ITEMS:\s*usize\s*=\s*20;/);
 });
 
@@ -45,7 +45,7 @@ test("approval overlays stay above the composer and workbench", async () => {
 
   const composerZIndex = Number(chatCss.match(/\.input-area\s*\{[\s\S]*?z-index:\s*(\d+);/)?.[1]);
   const permissionZIndex = Number(chatCss.match(/\.permission-overlay\s*\{[\s\S]*?z-index:\s*(\d+);/)?.[1]);
-  const workbenchZIndex = Number(experienceCss.match(/@media \(max-width: 980px\)\s*\{[\s\S]*?\.workbench-panel\s*\{[\s\S]*?z-index:\s*(\d+);/)?.[1]);
+  const workbenchZIndex = Number(experienceCss.match(/@media \(width < 980px\)\s*\{[\s\S]*?\.workbench-panel\s*\{[\s\S]*?z-index:\s*(\d+);/)?.[1]);
 
   assert.ok(composerZIndex > 0, "composer must declare a stacking level");
   assert.ok(workbenchZIndex > composerZIndex, "narrow workbench must cover the composer when open");
@@ -61,4 +61,24 @@ test("conversation keeps its last card above the measured composer", async () =>
   assert.match(chat, /ResizeObserver/);
   assert.match(chat, /--composer-clearance/);
   assert.match(css, /\.messages-area\s*\{[\s\S]*?padding-bottom:\s*max\([^;]*var\(--composer-clearance/);
+});
+
+test("browser and updater IPC remain available after attaching an additional webview", async () => {
+  const [browser, updater, bootstrap, platform, mainWindow] = await Promise.all([
+    readProjectFile("src-tauri/src/commands/workbench_browser.rs"),
+    readProjectFile("src-tauri/src/updater/mod.rs"),
+    readProjectFile("src-tauri/src/app/bootstrap.rs"),
+    readProjectFile("src-tauri/src/commands/platform/window.rs"),
+    readProjectFile("src-tauri/src/app/main_window.rs").catch(() => ""),
+  ]);
+  for (const command of ["sync_workbench_browser", "control_workbench_browser", "open_workbench_browser"]) {
+    assert.match(browser, new RegExp(`fn ${command}\\(\\s*main: tauri::Webview[,)]`));
+  }
+  for (const command of ["update_status", "update_check", "update_install", "update_cancel", "update_set_channel"]) {
+    assert.match(updater, new RegExp(`fn ${command}\\(\\s*window: tauri::Webview[,)]`));
+  }
+  assert.match(mainWindow, /app\.get_window\("main"\)/);
+  assert.match(platform, /main_window::get\(/);
+  assert.match(bootstrap, /"tray_show" => \{\s*if let Some\(main\) = super::main_window::get\(app\)/);
+  assert.match(updater, /main_window::get\(app\)\.is_none\(\)/);
 });

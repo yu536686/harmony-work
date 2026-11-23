@@ -128,6 +128,9 @@ pub fn build_exec_command(executable: &Path, options: &CodexExecOptions) -> Code
             "approvals_reviewer=\"auto_review\"".to_string(),
         ]);
     }
+    if super::runner::uses_harmony_web_search(&options.provider) {
+        args.extend(["-c".to_string(), "web_search=\"disabled\"".to_string()]);
+    }
     for attachment in &options.attachments {
         if attachment.media_type.starts_with("image/") {
             args.extend(["--image".to_string(), attachment.path.clone()]);
@@ -457,6 +460,15 @@ mod tests {
         assert_eq!(command.args.last().map(String::as_str), Some("-"));
         assert!(command.stdin.contains("/work/data.csv"));
         assert!(!command.stdin.contains("chart.png"));
+    }
+
+    #[test]
+    fn disables_native_search_only_for_windows_harmony_exec() {
+        let mut options = options(CodexPermissionMode::Restricted);
+        let override_value = "web_search=\"disabled\"".to_string();
+        assert!(!build_exec_command(Path::new("codex"), &options).args.contains(&override_value));
+        options.provider = "harmony".into();
+        assert_eq!(build_exec_command(Path::new("codex"), &options).args.contains(&override_value), cfg!(windows));
     }
 
     #[test]

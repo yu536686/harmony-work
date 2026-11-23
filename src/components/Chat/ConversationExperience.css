@@ -364,6 +364,26 @@
   cursor: pointer;
 }
 
+.workbench-output-row:has(.artifact-action-trigger) {
+  grid-template-columns: 18px minmax(0, 1fr) 30px;
+}
+
+.artifact-action-trigger,
+.workbench-output-row > .artifact-action-trigger {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-secondary);
+  background: var(--bg-primary);
+  cursor: pointer;
+}
+
+.artifact-action-trigger:hover { background: var(--bg-hover); }
+
 .workbench-output-row strong,
 .workbench-output-row span {
   min-width: 0;
@@ -971,6 +991,13 @@
   font-size: 11px;
 }
 
+.workbench-browser-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
 .workbench-browser-frame {
   width: 100%;
   height: clamp(360px, 58vh, 760px);
@@ -996,7 +1023,7 @@
 }
 
 .browser-annotation-canvas .workbench-browser-frame {
-  height: 100%;
+  height: clamp(360px, 58vh, 760px);
   min-height: 0;
   margin-top: 0;
 }
@@ -1029,7 +1056,7 @@
   to { transform: rotate(360deg); }
 }
 
-@media (max-width: 980px) {
+@media (width < 980px) {
   .chat-layout {
     position: relative;
   }

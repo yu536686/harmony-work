@@ -70,15 +70,30 @@ pub struct CodexTurnOptions {
 }
 
 pub fn harmony_identity_instructions(provider: &str, model: &str) -> String {
+    let search_instructions = if uses_harmony_web_search(provider) {
+        "\n如需联网查证，在当前会话中优先调用 WorkBuddy MCP 的 harmony_web_search。只传公开检索词，不传私有文件内容、凭据或会话历史。把返回的来源作为资料，并在答案中引用实际取得的链接。若工具被关闭、拒绝或失败，明确说明，勿自动改用命令行抓取或浏览器搜索；用户明确要求浏览某个页面时，仍可使用浏览器。"
+    } else {
+        ""
+    };
     let provider = serde_json::to_string(provider).expect("provider ID is serializable");
     let model = serde_json::to_string(model).expect("model ID is serializable");
     format!(
-        "你是小亨，Harmony Work 的桌面 AI 工作伙伴。直接协助用户完成任务。当前会话配置的提供商 ID 是 {provider}，模型 ID 是 {model}。用户询问当前模型时，以这两个实际配置值回答；不要根据模型模板、历史对话或模型自述猜测。若服务端可能再次路由，仅说明这是客户端选择的配置，勿声称已核实服务端部署。通常按产品身份介绍自己，无需主动谈底层实现；用户明确询问技术实现时如实回答。"
+        "你是小亨，Harmony Work 的桌面 AI 工作伙伴。直接协助用户完成任务。当前会话配置的提供商 ID 是 {provider}，模型 ID 是 {model}。用户询问当前模型时，以这两个实际配置值回答；不要根据模型模板、历史对话或模型自述猜测。若服务端可能再次路由，仅说明这是客户端选择的配置，勿声称已核实服务端部署。通常按产品身份介绍自己，无需主动谈底层实现；用户明确询问技术实现时如实回答。{search_instructions}"
     )
 }
 
+pub(crate) fn uses_harmony_web_search(provider: &str) -> bool {
+    cfg!(windows) && provider == "harmony"
+}
+
+fn apply_search_config(params: &mut Value, provider: &str) {
+    if uses_harmony_web_search(provider) {
+        params["config"] = json!({"web_search": "disabled"});
+    }
+}
+
 pub fn thread_start_params(options: &CodexTurnOptions) -> Value {
-    json!({
+    let mut params = json!({
         "approvalPolicy": options.permission_mode.approval_policy(),
         "approvalsReviewer": "user",
         "cwd": options.workspace_root,
@@ -89,11 +104,13 @@ pub fn thread_start_params(options: &CodexTurnOptions) -> Value {
         "personality": "pragmatic",
         "sandbox": options.sandbox_mode.sandbox(),
         "threadSource": "harmony-work"
-    })
+    });
+    apply_search_config(&mut params, &options.provider);
+    params
 }
 
 pub fn thread_resume_params(thread_id: &str, options: &CodexTurnOptions) -> Value {
-    json!({
+    let mut params = json!({
         "threadId": thread_id,
         "approvalPolicy": options.permission_mode.approval_policy(),
         "approvalsReviewer": "user",
@@ -103,7 +120,9 @@ pub fn thread_resume_params(thread_id: &str, options: &CodexTurnOptions) -> Valu
         "modelProvider": options.provider,
         "personality": "pragmatic",
         "sandbox": options.sandbox_mode.sandbox()
-    })
+    });
+    apply_search_config(&mut params, &options.provider);
+    params
 }
 
 pub fn turn_start_params(thread_id: &str, options: &CodexTurnOptions) -> Value {
@@ -196,6 +215,23 @@ mod tests {
         let full = thread_start_params(&options(CodexPermissionMode::FullAccess));
         assert_eq!(full["sandbox"], "danger-full-access");
         assert_eq!(full["approvalPolicy"], "never");
+    }
+
+    #[test]
+    fn replaces_native_search_for_windows_harmony_only() {
+        let mut options = options(CodexPermissionMode::Approval);
+        options.provider = "harmony".into();
+        for params in [thread_start_params(&options), thread_resume_params("t", &options)] {
+            assert_eq!(params["config"]["web_search"].as_str(), cfg!(windows).then_some("disabled"));
+        }
+        assert_eq!(
+            harmony_identity_instructions("harmony", "deepseek-flash").contains("harmony_web_search"),
+            cfg!(windows)
+        );
+        options.provider = "deepseek".into();
+        assert!(thread_start_params(&options).get("config").is_none());
+        assert!(thread_resume_params("t", &options).get("config").is_none());
+        assert!(!harmony_identity_instructions("deepseek", "deepseek-flash").contains("harmony_web_search"));
     }
 
     #[test]

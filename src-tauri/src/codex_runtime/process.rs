@@ -292,6 +292,7 @@ fn bundled_codex_candidates_from(current_exe: &Path) -> Vec<PathBuf> {
     };
     let binary = codex_binary_name();
     let mut candidates = vec![
+        directory.join("resources").join("codex").join("bin").join(binary),
         directory.join(binary),
         directory.join("resources").join(binary),
         directory.join("resources").join("codex").join(binary),

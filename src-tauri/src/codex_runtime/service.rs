@@ -474,6 +474,82 @@ fn artifact_referenced_in_turn(
     evidence.contains(&path) || evidence.contains(relative)
 }
 
+fn is_local_delivery_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        path.is_absolute()
+            && matches!(
+                path.components().next(),
+                Some(Component::Prefix(prefix))
+                    if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+            )
+    }
+    #[cfg(not(windows))]
+    {
+        path.is_absolute()
+    }
+}
+
+fn discover_confirmed_deliveries(
+    workspace_root: &str,
+    allow_outside_workspace: bool,
+    started_at: SystemTime,
+    transcript: &CodexTurnTranscript,
+) -> Vec<CodexArtifactCandidate> {
+    let Ok(workspace) = Path::new(workspace_root).canonicalize() else {
+        return Vec::new();
+    };
+    let completed_at = SystemTime::now();
+    let mut seen = HashSet::new();
+    let mut candidates = Vec::new();
+    let saved_paths = transcript.tool_results.iter()
+        .filter(|result| result["tool_name"] == "shell" && result["is_error"] == false)
+        .filter_map(|result| result["content"].as_str())
+        .flat_map(str::lines)
+        .filter_map(|line| line.trim().strip_prefix("SAVED="))
+        .take(32);
+    for target in saved_paths {
+        let target = target.trim();
+        if target.len() > 4096 || target.chars().any(char::is_control) {
+            continue;
+        }
+        let requested = Path::new(target);
+        let Some(name) = requested.file_name().and_then(|name| name.to_str()) else { continue };
+        // Require both the successful tool's save receipt and the assistant's delivery reference.
+        if !is_local_delivery_path(requested)
+            || !(transcript.assistant_text.contains(name)
+                || transcript.assistant_text.contains(urlencoding::encode(name).as_ref()))
+        {
+            continue;
+        }
+        if !allow_outside_workspace && !requested.starts_with(workspace_root)
+            && !requested.starts_with(&workspace) {
+            continue;
+        }
+        let Ok(path) = requested.canonicalize() else { continue };
+        if !is_local_delivery_path(&path) || (!allow_outside_workspace && !path.starts_with(&workspace)) {
+            continue;
+        }
+        let Ok(metadata) = path.metadata() else { continue };
+        if !metadata.is_file()
+            || ![metadata.modified(), metadata.created()].into_iter().filter_map(Result::ok)
+                .any(|stamp| stamp >= started_at && stamp <= completed_at)
+            || !seen.insert(path.clone())
+        {
+            continue;
+        }
+        candidates.push(CodexArtifactCandidate {
+            name: name.to_string(),
+            artifact_type: artifact_type_from_path(&path).to_string(),
+            uri: workspace_artifact_uri(&path),
+            summary: "本轮任务已保存并交付的文件".to_string(),
+            metadata_json: Some(serde_json::json!({ "sizeBytes": metadata.len() }).to_string()),
+        });
+    }
+    candidates
+}
+
 fn workspace_artifact_uri(path: &Path) -> String {
     let value = path.to_string_lossy().into_owned();
     value
@@ -2985,11 +3061,14 @@ pub async fn codex_chat_send(
     let settings = app_state.settings.lock().await.clone();
     codex_state.configure_credentials_checked(&settings).await.map_err(|error| error.to_string())?;
     crate::commands::usage_policy::check_budget(&app_state, &session_id).await?;
-    let (session_workspace, is_mobile_shared) = {
+    let (session_workspace, is_mobile_shared, allow_outside_workspace) = {
         let db = app_state.db.lock().await;
         let session = db.get_session(&session_id).map_err(|error| error.to_string())?;
         let is_mobile_shared = session.as_ref().is_some_and(|session| session.source == "mobile");
-        (session.and_then(|session| session.workspace_root), is_mobile_shared)
+        let allow_outside_workspace = session.as_ref()
+            .and_then(|session| session.allow_outside_workspace)
+            .unwrap_or(settings.allow_outside_workspace);
+        (session.and_then(|session| session.workspace_root), is_mobile_shared, allow_outside_workspace)
     };
     let workspace_root = workspace_root
         .filter(|value| !value.trim().is_empty())
@@ -3022,6 +3101,9 @@ pub async fn codex_chat_send(
     );
     let mut developer_instructions =
         crate::codex_runtime::runner::harmony_identity_instructions(&provider, &model);
+    developer_instructions.push_str(
+        "\n交付本地文件时，请在最终回复附上文件的绝对路径链接（Windows 使用带正斜杠的 file:/// URL）。若通过命令行生成、移动或下载最终文件，请在工具确认保存成功后单独输出一行 SAVED=<实际绝对路径>，不要标记临时文件、只读文件或未成功保存的文件。",
+    );
     let self_improvement_enabled = {
         let db = app_state.db.lock().await;
         db.get_skill("self-improvement-codex")
@@ -3051,6 +3133,7 @@ pub async fn codex_chat_send(
         developer_instructions: Some(developer_instructions),
         attachments,
     };
+    let delivery_started_at = SystemTime::now();
     let workspace_artifacts_before = snapshot_workspace_artifacts(&options.workspace_root);
     let workspace_root_for_artifact_discovery = options.workspace_root.clone();
     check_turn_cancellation(&cancellation).map_err(|error| error.to_string())?;
@@ -3215,21 +3298,25 @@ pub async fn codex_chat_send(
             let terminal = is_terminal_event(&event);
             if terminal {
                 if matches!(&event, WorkBuddyEvent::Done { .. }) {
-                    let known_artifact_uris: HashSet<String> = {
+                    let mut known_artifact_uris: HashSet<String> = {
                         let db = app_state.db.lock().await;
                         known_session_artifact_uris(&db, &session_id)
                     };
-                    for candidate in discover_workspace_artifacts(
+                    let confirmed = discover_confirmed_deliveries(
+                        &workspace_root_for_artifact_discovery,
+                        allow_outside_workspace,
+                        delivery_started_at,
+                        &transcript,
+                    ).into_iter().map(|candidate| (candidate, "shell_delivery"));
+                    let workspace_discovery = discover_workspace_artifacts(
                         &workspace_root_for_artifact_discovery,
                         &workspace_artifacts_before,
-                    ) {
-                        if known_artifact_uris.contains(&normalize_artifact_uri(&candidate.uri))
-                            || !artifact_referenced_in_turn(
-                                &candidate,
-                                &workspace_root_for_artifact_discovery,
-                                &transcript,
-                            )
-                        {
+                    ).into_iter().filter(|candidate| artifact_referenced_in_turn(
+                        candidate, &workspace_root_for_artifact_discovery, &transcript,
+                    )).map(|candidate| (candidate, "workspace_discovery"));
+                    for (candidate, source) in confirmed.chain(workspace_discovery) {
+                        let uri_key = normalize_artifact_uri(&candidate.uri);
+                        if known_artifact_uris.contains(&uri_key) {
                             continue;
                         }
                         let artifact = {
@@ -3240,13 +3327,14 @@ pub async fn codex_chat_send(
                                 &candidate.artifact_type,
                                 Some(candidate.uri.as_str()),
                                 &candidate.summary,
-                                Some("workspace_discovery"),
+                                Some(source),
                                 None,
                                 candidate.metadata_json.as_deref(),
                             )
                             .ok()
                         };
                         if let Some(artifact) = artifact {
+                            known_artifact_uris.insert(uri_key);
                             let _ = app
                                 .emit(&format!("session_artifacts_updated_{session_id}"), artifact);
                         }
@@ -3416,6 +3504,53 @@ mod tests {
         assert_eq!(artifacts.len(), 1);
         assert_eq!(artifacts[0].name, "Agent-Loop-Frontier-Tech.pdf");
         assert_eq!(artifacts[0].artifact_type, "pdf");
+    }
+
+    #[test]
+    fn registers_only_confirmed_fresh_shell_deliveries_within_turn_permissions() {
+        let root = std::env::temp_dir().join(format!("harmony-delivery-{}", uuid::Uuid::new_v4()));
+        let workspace = root.join("workspace");
+        let desktop = root.join("Desktop");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&desktop).unwrap();
+        let started = SystemTime::now() - Duration::from_secs(2);
+        let delivered = desktop.join("watch front.png");
+        let ignored = desktop.join("temporary.png");
+        std::fs::write(&delivered, "downloaded").unwrap();
+        std::fs::write(&ignored, "temporary").unwrap();
+        let mut transcript = CodexTurnTranscript {
+            assistant_text: "Delivered watch front.png".to_string(),
+            ..Default::default()
+        };
+        for (name, path, is_error) in [
+            ("browser", &delivered, false),
+            ("shell", &delivered, true),
+            ("shell", &ignored, false),
+        ] {
+            transcript.observe(&WorkBuddyEvent::ToolEnd {
+                id: "call".into(),
+                name: name.into(),
+                result: format!("SAVED={}", path.display()),
+                is_error,
+            });
+        }
+        let project = workspace.to_str().unwrap();
+        assert!(discover_confirmed_deliveries(project, true, started, &transcript).is_empty());
+        transcript.observe(&WorkBuddyEvent::ToolEnd {
+            id: "saved".into(),
+            name: "shell".into(),
+            result: format!("SAVED={}\nSIZE=10 bytes", delivered.display()),
+            is_error: false,
+        });
+        assert!(discover_confirmed_deliveries(project, false, started, &transcript).is_empty());
+        assert!(discover_confirmed_deliveries(project, true, SystemTime::now() + Duration::from_secs(1), &transcript).is_empty());
+        let artifacts = discover_confirmed_deliveries(project, true, started, &transcript);
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!(artifacts[0].name, "watch front.png");
+        assert_eq!(artifacts[0].artifact_type, "image");
+        transcript.assistant_text = "[Download](file:///some/path/watch%20front.png)".into();
+        assert_eq!(discover_confirmed_deliveries(project, true, started, &transcript).len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -3799,7 +3934,7 @@ mod tests {
             diagnostic.display_version,
             crate::codex_runtime::config::DISPLAY_VERSION
         );
-        assert_eq!(diagnostic.target_codex_version, "0.156.1");
+        assert_eq!(diagnostic.target_codex_version, crate::codex_runtime::config::PINNED_CODEX_VERSION);
         assert_eq!(diagnostic.mapped_sessions, 0);
 
         drop(state);

@@ -5,6 +5,7 @@ import "./UsageBudget.css";
 
 interface UsageOverview {
   workspace_root: string;
+  has_project: boolean;
   session_input_tokens: number;
   session_output_tokens: number;
   project_tokens: number;
@@ -43,15 +44,18 @@ export default function UsageBudget({ sessionId }: { sessionId: string }) {
     {usage && <>
       <dl><div><dt>会话输入</dt><dd>{format(usage.session_input_tokens)} Token</dd></div>
         <div><dt>会话输出</dt><dd>{format(usage.session_output_tokens)} Token</dd></div>
-        <div><dt>项目累计</dt><dd>{format(usage.project_tokens)} Token</dd></div>
-        <div><dt>项目会话数</dt><dd>{usage.session_count}</dd></div></dl>
+        {usage.has_project && <>
+          <div><dt>项目累计</dt><dd>{format(usage.project_tokens)} Token</dd></div>
+          <div><dt>项目会话数</dt><dd>{usage.session_count}</dd></div>
+        </>}</dl>
+      {!usage.has_project && <p className="usage-workspace">未绑定项目 · 仅统计当前会话</p>}
       <p className="usage-workspace" title={usage.workspace_root}>{usage.workspace_root}</p>
       <form onSubmit={event => { event.preventDefault(); void update(true); }}>
         <label>每会话 Token 上限<input className="input" type="number" min={0} max={1000000000000} step={1} required value={limits.session_tokens} onChange={event => setLimits(value => ({ ...value, session_tokens: Number(event.target.value) }))} /></label>
-        <label>项目 Token 上限<input className="input" type="number" min={0} max={1000000000000} step={1} required value={limits.project_tokens} onChange={event => setLimits(value => ({ ...value, project_tokens: Number(event.target.value) }))} /></label>
+        {usage.has_project && <label>项目 Token 上限<input className="input" type="number" min={0} max={1000000000000} step={1} required value={limits.project_tokens} onChange={event => setLimits(value => ({ ...value, project_tokens: Number(event.target.value) }))} /></label>}
         <button type="submit" className="btn btn-primary" disabled={busy}><Save size={14} />保存限额</button>
       </form>
-      <p className="usage-note">0 为不限额。按服务报告并已记录的 Token 限制新轮次，不中断正在执行的任务。已删除的会话不计入项目统计；实际账单以服务商为准。</p>
+      <p className="usage-note">0 为不限额。按 Codex 上报并已记录的 Token 统计，输入包含缓存，多步调用会累加。项目不包含未绑定的会话和后台任务；实际账单以服务商为准。</p>
     </>}
   </section>;
 }

@@ -5,6 +5,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { AlertCircle, ExternalLink, FileText, FolderOpen, LoaderCircle, Save } from "lucide-react";
 import type { SessionArtifact } from "../../services/tauri";
 import { chatApi, openPath, type ArtifactPreviewPayload } from "../../services/tauri";
+import { canUseFileMenu } from "./artifactFileMenu";
 import AnnotationLayer from "./AnnotationLayer";
 import type { WorkbenchAnnotation } from "./annotation/types";
 import { sanitizePreviewHtml } from "./htmlSanitizer";
@@ -31,6 +32,7 @@ export default function ArtifactPreview({
   const { t } = useTranslation();
   const [preview, setPreview] = useState<ArtifactPreviewPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const identity = JSON.stringify([sessionId, artifact.id, artifact.uri]);
   const [interactiveConsent, setInteractiveConsent] = useState<string | null>(null);
@@ -50,6 +52,7 @@ export default function ArtifactPreview({
     setInteractiveConsent(null);
     setDirectoryConsent(null);
     setConfirmation(null);
+    setActionError(null);
   }, [identity]);
 
   useEffect(() => {
@@ -87,16 +90,14 @@ export default function ArtifactPreview({
   }, [artifact.uri, sessionId, allowNetwork, allowDirectory, requestKey]);
 
   const openArtifact = () => {
-    const target = preview?.uri || artifact.uri;
-    if (target) void openPath(target).catch(console.error);
+    const target = artifact.uri;
+    if (target) void (canUseFileMenu(target) ? chatApi.artifactFileAction(sessionId, target, "open") : openPath(target))
+      .catch(error => setActionError(String(error)));
   };
 
   const revealArtifact = () => {
-    const target = preview?.uri || artifact.uri;
-    if (!target) return;
-    const normalized = target.replace(/\\/g, "/");
-    const parent = normalized.slice(0, normalized.lastIndexOf("/"));
-    if (parent) void openPath(parent).catch(console.error);
+    if (canUseFileMenu(artifact.uri)) void chatApi.artifactFileAction(sessionId, artifact.uri, "reveal")
+      .catch(error => setActionError(String(error)));
   };
 
   const saveArtifactAs = async () => {
@@ -229,13 +230,15 @@ export default function ArtifactPreview({
           <button type="button" className="workbench-primary-command" onClick={openArtifact}>
             <ExternalLink size={14} /> {t("chat.workbenchOpenArtifact")}
           </button>
-          <button type="button" className="workbench-secondary-command" onClick={() => void saveArtifactAs()}>
+          {canUseFileMenu(artifact.uri) && <button type="button" className="workbench-secondary-command"
+            onClick={() => void saveArtifactAs().catch(error => setActionError(String(error)))}>
             <Save size={14} /> {t("chat.workbenchSaveAs")}
-          </button>
-          <button type="button" className="workbench-secondary-command" onClick={revealArtifact}>
+          </button>}
+          {canUseFileMenu(artifact.uri) && <button type="button" className="workbench-secondary-command" onClick={revealArtifact}>
             <FolderOpen size={14} /> {t("chat.workbenchReveal")}
-          </button>
+          </button>}
         </div>
+        {actionError && <div role="alert">{actionError}</div>}
       </div>
     );
   }

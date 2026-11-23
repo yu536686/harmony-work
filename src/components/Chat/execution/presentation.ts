@@ -16,6 +16,7 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   powershell: "执行命令",
   browser: "操作浏览器",
   web_search: "搜索网页",
+  harmony_web_search: "联网检索",
   web_fetch: "读取网页",
   file_read: "读取文件",
   file_write: "写入文件",
@@ -80,8 +81,12 @@ export function summarizeToolInput(name: string, input: unknown): string {
     raw = String(record["command"] ?? "");
   } else if (name === "file_read" || name === "file_write") {
     raw = String(record["path"] ?? "");
-  } else if (name === "web_search") {
-    raw = String(record["query"] ?? "");
+  } else if (name === "web_search" || name === "harmony_web_search") {
+    const argumentsRecord = record["arguments"];
+    const args = argumentsRecord && typeof argumentsRecord === "object"
+      ? argumentsRecord as Record<string, unknown>
+      : record;
+    raw = String(args["query"] ?? "");
   } else if (name === "web_fetch") {
     raw = String(record["url"] ?? "");
   } else if (name === "harmony_cut") {

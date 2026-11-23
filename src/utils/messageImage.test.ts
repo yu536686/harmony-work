@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { render, screen } from "@testing-library/react";
+import ReactMarkdown from "react-markdown";
 import { messageImageSrc, safeMessageUrl } from "./messageImage";
+import { localFileKey } from "./linkify";
 
 const convertFileSrc = vi.fn((path: string) => `asset:${path}`);
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => convertFileSrc(path) }));
@@ -20,5 +24,15 @@ describe("conversation images", () => {
     expect(safeMessageUrl("file:///E:/skills/theme.png")).toBe("file:///E:/skills/theme.png");
     expect(safeMessageUrl("data:image/png;base64,aGVsbG8=")).toBe("data:image/png;base64,aGVsbG8=");
     expect(safeMessageUrl("javascript:alert(1)")).toBe("");
+  });
+
+  it("keeps the encoded Windows destination emitted by the Markdown parser clickable", () => {
+    const native = "C:\\Users\\test\\Desktop\\腕表 #1.png";
+    render(createElement(ReactMarkdown, { urlTransform: safeMessageUrl }, `[腕表图片](<${native}>)`));
+    const link = screen.getByRole("link", { name: "腕表图片" });
+    const normalized = "file:///C:/Users/test/Desktop/%E8%85%95%E8%A1%A8%20%231.png";
+    expect(link).toHaveAttribute("href", normalized);
+    expect(localFileKey(normalized)).toBe(localFileKey(native));
+    expect(localFileKey("/Users/test/Report.pdf")).not.toBe(localFileKey("/Users/test/report.pdf"));
   });
 });

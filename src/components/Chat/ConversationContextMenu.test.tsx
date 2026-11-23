@@ -4,6 +4,18 @@ import { describe, expect, it, vi } from "vitest";
 import ConversationContextMenu from "./ConversationContextMenu";
 
 describe("ConversationContextMenu", () => {
+  it("opens a submenu by keyboard and runs only the selected action", async () => {
+    const open = vi.fn();
+    const close = vi.fn();
+    render(<ConversationContextMenu x={100} y={80} onClose={close}
+      actions={[{ label: "打开方式", items: [{ label: "系统应用", run: open }] }]} />);
+    await userEvent.keyboard("{ArrowRight}");
+    expect(screen.getByRole("menu", { name: "打开方式" })).toBeVisible();
+    expect(close).not.toHaveBeenCalled();
+    await userEvent.keyboard("{End}{Enter}");
+    expect(open).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  });
   it("focuses the first action and runs only the explicitly selected action", async () => {
     const copy = vi.fn();
     const add = vi.fn();

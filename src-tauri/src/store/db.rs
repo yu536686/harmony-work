@@ -1172,12 +1172,18 @@ impl Database {
         if count == 0 {
             self.seed_skills()?;
         }
+        #[cfg(windows)]
+        self.conn.execute(
+            "DELETE FROM skills WHERE id = 'web-search' AND name = 'Web Search' AND description = 'Search the web for information' AND config = '{}'",
+            [],
+        )?;
 
         Ok(())
     }
 
     fn seed_skills(&self) -> Result<()> {
         let skills = vec![
+            #[cfg(not(windows))]
             (
                 "web-search",
                 "Web Search",

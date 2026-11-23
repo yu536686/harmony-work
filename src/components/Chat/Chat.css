@@ -783,6 +783,14 @@
   cursor: pointer;
 }
 
+.message-artifact-link-row {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+
 .message-artifact-link:hover {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
   background: var(--bg-hover);
@@ -1159,7 +1167,9 @@
 .conversation-context-menu {
   position: fixed;
   z-index: 900;
-  min-width: 160px;
+  width: min(220px, calc(100vw - 8px));
+  max-height: min(420px, calc(100vh - 8px));
+  overflow: auto;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1168,7 +1178,9 @@
 }
 
 .conversation-context-menu button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   padding: 6px 10px;
   border: 0;
@@ -1178,7 +1190,12 @@
   text-align: start;
 }
 
-.conversation-context-menu button:is(:hover, :focus-visible) {
+.conversation-context-menu button span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.conversation-context-menu button svg { flex: none; }
+.conversation-context-menu button[data-danger] { color: var(--danger, #c43838); }
+.conversation-context-menu button:disabled { opacity: 0.45; }
+
+.conversation-context-menu button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--bg-hover);
   outline: 1px solid var(--accent);
 }

@@ -12,16 +12,25 @@ namespace WorkBuddyBootstrapper;
 public partial class MainWindow : Window
 {
     private readonly InstallerEngine _engine = new();
+    private readonly string? _updateDirectory;
     private bool _installing;
     private bool _loadFailed;
     private bool _closeAfterCancellation;
     private string? _installedApplicationPath;
     private CancellationTokenSource? _installCancellation;
 
-    public MainWindow()
+    public MainWindow() : this(null) { }
+
+    internal MainWindow(string? updateDirectory)
     {
         InitializeComponent();
-        InstallPathTextBox.Text = InstallerEngine.ResolveDefaultInstallDirectory();
+        _updateDirectory = updateDirectory;
+        InstallPathTextBox.Text = updateDirectory ?? InstallerEngine.ResolveDefaultInstallDirectory();
+        if (updateDirectory is not null) {
+            Title = "Harmony Work 更新";
+            CustomizeButton.Visibility = Visibility.Collapsed;
+            TermsCheckBox.Visibility = Visibility.Collapsed;
+        }
         Loaded += Window_Loaded;
     }
 
@@ -47,10 +56,18 @@ public partial class MainWindow : Window
             InstallButton.Content = "关闭";
             InstallButton.IsEnabled = true;
         }
+        if (_updateDirectory is not null && !_loadFailed) await InstallOrLaunchAsync();
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (_updateDirectory is not null && _installing) e.Cancel = true;
     }
 
     private void Close_Click(object sender, RoutedEventArgs e)
     {
+        if (_updateDirectory is not null && _installing) return;
         if (_installing) {
             _closeAfterCancellation = true;
             _installCancellation?.Cancel();
@@ -89,7 +106,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void Install_Click(object sender, RoutedEventArgs e)
+    private async void Install_Click(object sender, RoutedEventArgs e) => await InstallOrLaunchAsync();
+
+    private async Task InstallOrLaunchAsync()
     {
         if (_installing) return;
         if (_loadFailed) {
@@ -100,7 +119,7 @@ public partial class MainWindow : Window
             LaunchAndExit(_installedApplicationPath);
             return;
         }
-        if (TermsCheckBox.IsChecked != true) {
+        if (_updateDirectory is null && TermsCheckBox.IsChecked != true) {
             ShowError("请先阅读并同意用户协议和隐私条款。");
             return;
         }
@@ -119,11 +138,16 @@ public partial class MainWindow : Window
         var progress = new Progress<InstallProgress>(UpdateProgress);
         _installCancellation = new CancellationTokenSource();
         try {
+            if (_updateDirectory is not null) {
+                StatusTitle.Text = "等待 Harmony Work 退出";
+                await FullUpdateInvocation.WaitForApplicationExitAsync(_updateDirectory, _installCancellation.Token);
+            }
             var options = new InstallerOptions(
-                InstallPathTextBox.Text.Trim(),
+                _updateDirectory ?? InstallPathTextBox.Text.Trim(),
                 DesktopShortcutCheckBox.IsChecked == true,
                 StartMenuShortcutCheckBox.IsChecked == true,
-                StartupCheckBox.IsChecked == true);
+                StartupCheckBox.IsChecked == true,
+                IsUpdate: _updateDirectory is not null);
             var appPath = await _engine.InstallAsync(options, progress, _installCancellation.Token);
             StatusTitle.Text = "安装完成";
             ProgressText.Text = "100%";
@@ -147,6 +171,7 @@ public partial class MainWindow : Window
                 System.Windows.Application.Current.Shutdown();
             }
         }
+        if (_updateDirectory is not null && _installedApplicationPath is not null) LaunchAndExit(_installedApplicationPath);
     }
 
     private void UpdateProgress(InstallProgress progress)

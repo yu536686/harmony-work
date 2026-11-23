@@ -24,6 +24,7 @@ describe("工具名称投影", () => {
     expect(toolDisplayName("shell")).toBe("执行命令");
     expect(toolDisplayName("file_read")).toBe("读取文件");
     expect(toolDisplayName("web_search")).toBe("搜索网页");
+    expect(toolDisplayName("harmony_web_search")).toBe("联网检索");
   });
 
   it("未知工具名原样返回", () => {
@@ -40,6 +41,7 @@ describe("工具输入摘要", () => {
   it("文件与网页类工具展示路径或查询词", () => {
     expect(summarizeToolInput("file_read", { path: "/tmp/a.csv" })).toBe("/tmp/a.csv");
     expect(summarizeToolInput("web_search", { query: "Harmony Work" })).toBe("Harmony Work");
+    expect(summarizeToolInput("harmony_web_search", { arguments: { query: "OMEGA 220.32" } })).toBe("OMEGA 220.32");
     expect(summarizeToolInput("web_fetch", { url: "https://example.com" })).toBe("https://example.com");
   });
 

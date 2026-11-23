@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { removeProbeDirectory, stopProbe } from "./codex-probe-process.mjs";
 
 // Run against the candidate executable in a clean home. No model turns or keys.
 const [binary, expectedVersion, sandbox = "workspace-write"] = process.argv.slice(2);
@@ -25,7 +26,7 @@ try {
   assert.equal(version.status, 0, version.stderr || String(version.error));
   assert.equal(version.stdout.trim().split(/\s+/).at(-1), expectedVersion);
 } catch (error) {
-  await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  await removeProbeDirectory(root);
   throw error;
 }
 const child = spawn(executable, ["app-server", "--listen", "stdio://"], {
@@ -86,8 +87,6 @@ try {
   console.log(JSON.stringify({ version: expectedVersion, platform: process.platform, handshake: true, threadStart: true, sandbox, effectiveSandbox }));
   assert.equal(effectiveSandbox, sandbox === "workspace-write" ? "workspaceWrite" : "readOnly");
 } finally {
-  child.kill();
-  await closed;
-  lines.close();
-  await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  await stopProbe(child, lines, closed);
+  await removeProbeDirectory(root);
 }

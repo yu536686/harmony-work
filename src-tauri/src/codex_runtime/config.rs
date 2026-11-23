@@ -1,5 +1,5 @@
 pub const DISPLAY_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const PINNED_CODEX_VERSION: &str = "0.156.1";
+pub const PINNED_CODEX_VERSION: &str = "0.171.0";
 pub const MANAGED_MCP_BEGIN: &str = "# BEGIN WORKBUDDY MCP";
 pub const MANAGED_MCP_END: &str = "# END WORKBUDDY MCP";
 const WORKBUDDY_MODEL_CATALOG: &[u8] = include_bytes!("../../resources/workbuddy-models.json");
@@ -7,6 +7,9 @@ const WORKBUDDY_MODEL_CATALOG: &[u8] = include_bytes!("../../resources/workbuddy
 use crate::platform_profile::DesktopPlatform;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "windows")]
+pub const RESPONSES_PROVIDER_IDS: &[&str] = &["openai", "harmony", "custom", "deepseek"];
+#[cfg(not(target_os = "windows"))]
 pub const RESPONSES_PROVIDER_IDS: &[&str] = &["openai", "harmony", "custom"];
 
 pub fn responses_provider_default_base(provider: &str) -> Option<&'static str> {
@@ -59,7 +62,21 @@ pub fn merge_responses_provider_config(
         table["env_key"] = toml_edit::value(&profile.env_key);
         table["wire_api"] = toml_edit::value("responses");
         table["supports_websockets"] = toml_edit::value(false);
+        if profile.id == "deepseek" && profile.base_url == "https://api.deepseek.com" {
+            table["supports_standalone_web_search"] = toml_edit::value(true);
+        }
         providers.insert(&profile.id, toml_edit::Item::Table(table));
+    }
+    if profiles.iter().any(|profile| profile.id == "deepseek" && profile.base_url == "https://api.deepseek.com") {
+        if doc.get("features").is_none() {
+            doc["features"] = toml_edit::table();
+        }
+        let features = doc["features"].as_table_like_mut().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "features must be a table")
+        })?;
+        if !features.contains_key("standalone_web_search") {
+            features.insert("standalone_web_search", toml_edit::value(true));
+        }
     }
     Ok(doc.to_string())
 }
@@ -68,6 +85,14 @@ fn managed_model_catalog() -> std::io::Result<Vec<u8>> {
     let mut catalog: serde_json::Value = serde_json::from_slice(WORKBUDDY_MODEL_CATALOG)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     if let Some(models) = catalog["models"].as_array_mut() {
+        if cfg!(target_os = "windows") {
+            if let Some(mut flash) = models.iter().find(|model| model["slug"] == "deepseek-v4-flash").cloned() {
+                flash["slug"] = "deepseek-flash".into();
+                flash["display_name"] = "DeepSeek Flash".into();
+                flash["minimal_client_version"] = "0.164.0".into();
+                models.push(flash);
+            }
+        }
         for model in models {
             let Some(template) = model["model_messages"]["instructions_template"].as_str() else {
                 continue;
@@ -562,7 +587,7 @@ command = "host"
 
         assert_eq!(config.package_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(config.display_version, config.package_version);
-        assert_eq!(config.codex_version, "0.156.1");
+        assert_eq!(config.codex_version, "0.171.0");
     }
 
     #[test]

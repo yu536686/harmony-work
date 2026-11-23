@@ -147,8 +147,13 @@ interface BuiltinToolCardProps {
 
 function BuiltinToolCard({ tool, enabled, onToggle }: BuiltinToolCardProps) {
   const { t } = useTranslation();
-  const displayName = TOOL_DISPLAY_NAME[tool.name] ?? tool.name;
-  const descKey = `tools.desc_${tool.name}` as any;
+  const displayName = tool.name === "web_search"
+    ? t("tools.web_search_label")
+    : TOOL_DISPLAY_NAME[tool.name] ?? tool.name;
+  const descriptionName = tool.name === "web_search" && tool.windows_only
+    ? "harmony_web_search"
+    : tool.name;
+  const descKey = `tools.desc_${descriptionName}` as any;
   const i18nDesc = t(descKey);
   const description = i18nDesc === descKey ? tool.description : i18nDesc;
   return (
@@ -163,6 +168,7 @@ function BuiltinToolCard({ tool, enabled, onToggle }: BuiltinToolCardProps) {
           <label className="tool-switch" title={enabled ? t("common.enable") : t("common.disable")}>
             <input
               type="checkbox"
+              aria-label={displayName}
               checked={enabled}
               onChange={(e) => onToggle(tool.name, e.target.checked)}
             />
