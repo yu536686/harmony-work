@@ -1,3 +1,4 @@
+import PortalButton, { pulsePortalButton } from "../PortalEffects/PortalButton";
 import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type ErrorInfo, type ReactNode } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
@@ -827,6 +828,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesAreaRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
+  const sendButton = useRef<HTMLButtonElement | null>(null);
   const composingInput = useRef(false);
   const firstSendTop = useRef<number | undefined>(undefined);
   const creatingFirstSession = useRef(false);
@@ -2840,6 +2842,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     if (shortcut === "send") {
       e.preventDefault();
       if (chatInputHistoryScope) resetInputHistoryNav(chatInputHistoryScope);
+      pulsePortalButton(sendButton.current);
       handleSend();
       return;
     }
@@ -3412,14 +3415,16 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                   </button>
                 ) : (
                   <>{sharedTurnLabel && <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>{sharedTurnLabel}</span>}
-                  <button
-                    className="btn btn-primary"
+                  <PortalButton
+                    buttonRef={sendButton}
+                    metal={isDraft}
+                    className="btn btn-primary chat-send-button"
                     onClick={handleSend}
                     disabled={!canSend || sharedTurnBusy}
                   >
                     <span>{t("common.send")}</span>
                     <SendHorizontal size={15} strokeWidth={2} />
-                  </button></>
+                  </PortalButton></>
                 )}
               </div>
             </div>}

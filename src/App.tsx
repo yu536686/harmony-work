@@ -40,6 +40,8 @@ import Chat from "./components/Chat";
 import MobileBridgeWizard, { mobileBridgeStorageKey, mobileBridgeTokenKey } from "./components/MobileBridgeWizard";
 import { BridgePeer, type BridgeSignal } from "./bridgePeer";
 import { DirectFileSender } from "./directFileSender";
+import PortalButton from "./components/PortalEffects/PortalButton";
+import { playThemeHalo, usePortalLight } from "./components/PortalEffects/portalLight";
 import BrandWordmark from "./components/BrandWordmark";
 import SidebarSection, { SidebarDisclosure } from "./components/SidebarSection";
 import { NativeUpdateBridge, UpdateBadge } from "./updates/UpdateControls";
@@ -51,6 +53,7 @@ import "./theme.css";
 import "./App.css";
 import "./macos.css";
 import "./windows.css";
+import "./components/PortalEffects/portalEffects.css";
 
 const Memory = lazy(() => import("./components/Memory"));
 const SchoolPage = lazy(() => import("./components/School"));
@@ -122,6 +125,7 @@ function WindowTitlebar() {
 }
 
 function AppContent() {
+  usePortalLight();
   const dispatch = useDispatch();
   const { t } = useTranslation();
   const { showOnboarding, settings } = useSelector((s: RootState) => s.settings);
@@ -313,8 +317,13 @@ function AppContent() {
   const [initialized, setInitialized] = useState(false);
   const [showBootstrap, setShowBootstrap] = useState(() => localStorage.getItem(BOOTSTRAP_STORAGE_KEY) !== "done");
   const [theme, setTheme] = useState<'violet' | 'gold'>(() => {
-    return (readMigratedStorage('workbuddy-theme', 'piscis-theme') as 'violet' | 'gold') || 'violet';
+    return (readMigratedStorage('workbuddy-theme', 'piscis-theme') as 'violet' | 'gold') || (IS_WINDOWS ? 'gold' : 'violet');
   });
+  const selectTheme = (next: typeof theme, origin?: Pick<MouseEvent, "clientX" | "clientY">) => {
+    if (next === theme) return;
+    setTheme(next);
+    if (IS_WINDOWS) playThemeHalo(origin);
+  };
   const [colorMode, setColorMode] = useState<'light' | 'dark'>(() => {
     return (readMigratedStorage('workbuddy-color-mode', 'piscis-color-mode') as 'light' | 'dark')
       || (IS_MACOS && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -672,10 +681,11 @@ function AppContent() {
         ? creativeExpanded
         : false);
 
+    const NavigationButton = item.action === "new-chat" ? PortalButton : "button";
     return (
       <Fragment key={item.id}>
-        <button
-          className={`nav-item ${item.activeRoutes.includes(activeTab) ? "active" : ""}`}
+        <NavigationButton
+          className={`nav-item portal-lit ${item.activeRoutes.includes(activeTab) ? "active" : ""}`}
           onClick={() => handleNavigationItemClick(item)}
           title={navigationLabel(item.label)}
           aria-expanded={item.children ? expanded : undefined}
@@ -683,13 +693,13 @@ function AppContent() {
           <span className="nav-icon"><Icon size={17} strokeWidth={1.8} /></span>
           <span className="nav-label">{navigationLabel(item.label)}</span>
           {item.children && <ChevronRight className="nav-caret sidebar-disclosure-chevron" data-expanded={expanded} size={14} aria-hidden="true" />}
-        </button>
+        </NavigationButton>
         {item.children && <SidebarDisclosure expanded={expanded}>
           <div className="nav-subitems">
             {item.children.map((child) => (
               <button
                 key={child.id}
-                className={`nav-subitem ${activeTab === child.route ? "active" : ""}`}
+                className={`nav-subitem portal-lit ${activeTab === child.route ? "active" : ""}`}
                 onClick={() => handleNavigationChildClick(child)}
               >
                 {navigationLabel(child.label)}
@@ -752,7 +762,8 @@ function AppContent() {
             className="color-mode-toggle"
             title={colorMode === "dark" ? t("nav.colorModeLight") : t("nav.colorModeDark")}
             aria-label={colorMode === "dark" ? t("nav.colorModeLight") : t("nav.colorModeDark")}
-            onClick={() => {
+            onClick={(event) => {
+              if (IS_WINDOWS) playThemeHalo(event.detail ? event : undefined);
               setFollowsSystemColorMode(false);
               setColorMode((m) => (m === "dark" ? "light" : "dark"));
             }}
@@ -920,7 +931,7 @@ function AppContent() {
             <div className="tab-panel" hidden={activeTab !== "settings"} data-settings-section={settingsSection}>
               <Settings
                 theme={theme}
-                setTheme={setTheme}
+                setTheme={selectTheme}
                 initialSection={settingsSection}
                 onOpenTools={() => navigateTab("tools")}
               />

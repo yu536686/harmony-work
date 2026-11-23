@@ -776,14 +776,18 @@ pub fn setup(app: &tauri::AppHandle) {
     if saved.next_check_at.is_none() {
         saved.next_check_at = Some(now() + 30 + jitter(30));
     }
-    let owner = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(directory.join("owner.lock"))
-        .ok()
-        .filter(|file| fs2::FileExt::try_lock_exclusive(file).is_ok());
+    let owner = (app.config().identifier != "com.harmony.work-ui-preview")
+        .then(|| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(directory.join("owner.lock"))
+                .ok()
+                .filter(|file| fs2::FileExt::try_lock_exclusive(file).is_ok())
+        })
+        .flatten();
     let snapshot = UpdateSnapshot {
         phase: if saved.available.is_some() {
             "available"
@@ -816,7 +820,7 @@ pub fn setup(app: &tauri::AppHandle) {
     service.persist();
     app.manage(service.clone());
     let handle = app.clone();
-    if platform_supported() {
+    if platform_supported() && app.config().identifier != "com.harmony.work-ui-preview" {
         tauri::async_runtime::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(15)).await;

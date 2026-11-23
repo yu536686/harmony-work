@@ -1298,6 +1298,8 @@ model = "default"`,
     themeVioletDesc: "Deep purple, modern & tech",
     themeGold: "Black Gold",
     themeGoldDesc: "Understated luxury, refined",
+    themePortalGold: "Obsidian Gold / Warm Ivory",
+    themePortalGoldDesc: "Portal colors for light and dark appearance",
 
     // IM Channels
     imChannels: "IM Channels",

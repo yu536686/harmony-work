@@ -1297,6 +1297,8 @@ model = "default"`,
     themeVioletDesc: "深邃紫调，现代科技感",
     themeGold: "黑金",
     themeGoldDesc: "低调奢华，极致克制",
+    themePortalGold: "曜石金 / 暖白金",
+    themePortalGoldDesc: "随明暗模式切换官网配色",
 
     // IM 渠道
     imChannels: "IM 消息渠道",

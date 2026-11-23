@@ -89,7 +89,7 @@ function PaletteDialog({ onClose, onNavigate }: Omit<CommandPaletteProps, "open"
   }
 
   return createPortal(<div className="command-palette-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <div ref={dialog} className="command-palette" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={event => {
+    <div ref={dialog} className="command-palette portal-lit" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={event => {
       if (event.key === "Escape") { event.preventDefault(); onClose(); }
       if ((event.key === "ArrowDown" || event.key === "ArrowUp") && results.length) {
         event.preventDefault(); setActive(value => (value + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
@@ -114,7 +114,7 @@ function PaletteDialog({ onClose, onNavigate }: Omit<CommandPaletteProps, "open"
       <div id={listId} className="command-palette-results" role="listbox" aria-label="全局搜索结果" aria-busy={loading || navigating}>
         {results.map((result, index) => {
           const Icon = icons[result.kind];
-          return <button id={`${listId}-${index}`} role="option" key={result.id} tabIndex={-1} aria-selected={active === index} disabled={navigating} onMouseEnter={() => setActive(index)} onClick={() => void navigate(result)}>
+          return <button className="portal-lit" id={`${listId}-${index}`} role="option" key={result.id} tabIndex={-1} aria-selected={active === index} disabled={navigating} onMouseEnter={() => setActive(index)} onClick={() => void navigate(result)}>
             <Icon size={17} aria-hidden="true" />
             <span className="command-palette-content"><span className="command-palette-title"><span className={`command-palette-kind ${result.kind}`}>{names[result.kind]}</span>{result.title}</span>
               <span className="command-palette-meta">{sources[result.source] ?? result.source}{result.session && result.kind !== "session" && ` · ${result.session.title || "未命名会话"}`}{result.workspaceRoot && ` · ${result.workspaceRoot}`}</span>

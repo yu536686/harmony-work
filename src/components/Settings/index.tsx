@@ -1,3 +1,4 @@
+import { portalEffectsEnabled } from "../PortalEffects/portalLight";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
@@ -189,7 +190,7 @@ const DEFAULT_SETTINGS: SettingsData = {
 
 interface SettingsProps {
   theme: 'violet' | 'gold';
-  setTheme: (t: 'violet' | 'gold') => void;
+  setTheme: (theme: 'violet' | 'gold', origin?: Pick<MouseEvent, 'clientX' | 'clientY'>) => void;
   initialSection?: SettingsSection;
   onOpenTools?: () => void;
 }
@@ -1964,7 +1965,7 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
             <div style={{ display: "flex", gap: 12, marginTop: 4 }}>
               {/* 紫罗兰主题卡片 */}
               <button
-                onClick={() => setTheme("violet")}
+                onClick={(event) => setTheme("violet", event.detail ? event : undefined)}
                 style={{
                   flex: 1,
                   padding: "14px 12px",
@@ -1997,7 +1998,7 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
 
               {/* 黑金主题卡片 */}
               <button
-                onClick={() => setTheme("gold")}
+                onClick={(event) => setTheme("gold", event.detail ? event : undefined)}
                 style={{
                   flex: 1,
                   padding: "14px 12px",
@@ -2017,10 +2018,10 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
                   <div style={{ width: 18, height: 18, borderRadius: "50%", background: "#dfc070" }} />
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 600, color: theme === "gold" ? "#c9a84c" : "var(--text-secondary)" }}>
-                  {t("settings.themeGold")}
+                  {t(portalEffectsEnabled() ? "settings.themePortalGold" : "settings.themeGold")}
                 </div>
                 <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
-                  {t("settings.themeGoldDesc")}
+                  {t(portalEffectsEnabled() ? "settings.themePortalGoldDesc" : "settings.themeGoldDesc")}
                 </div>
                 {theme === "gold" && (
                   <div style={{ position: "absolute", top: 6, right: 8, color: "#c9a84c", fontSize: 14, fontWeight: 700 }}>✓</div>

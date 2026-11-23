@@ -58,7 +58,7 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate: TaskCenterP
   const Icon = task.source === "scheduler" ? CalendarClock : task.source === "session" || task.source === "im" ? MessageSquare : Image;
   const hasProgress = task.status === "running" || task.status === "queued";
   const progress = typeof task.progress === "number" && Number.isFinite(task.progress) ? Math.max(0, Math.min(100, task.progress)) : undefined;
-  return <article className="task-center-row" aria-label={task.title}>
+  return <article className="task-center-row portal-lit" aria-label={task.title}>
     <div className="task-center-row-icon" aria-hidden="true"><Icon size={17} /></div>
     <div className="task-center-row-body">
       <div className="task-center-row-heading"><h2>{task.title}</h2><span className={`task-center-state task-center-state-${task.status}`} title={task.rawStatus}>{statusLabels[task.status]}</span></div>

@@ -1,0 +1,185 @@
+[data-platform="windows"] {
+  --portal-glint: #c4b5fd;
+  --portal-light: rgb(162 131 255 / .23);
+  --portal-ambient: rgb(110 133 208 / .10);
+  --portal-highlight: rgb(166 144 236 / .50);
+  --portal-metal-edge: #7890ba;
+  --portal-metal-ink: #f9f1e5;
+}
+
+[data-platform="windows"][data-theme="gold"][data-color-mode="dark"] {
+  color-scheme: dark;
+  --bg-primary: #080b12;
+  --bg-secondary: #111720;
+  --bg-tertiary: #192130;
+  --bg-hover: #202838;
+  --text-primary: #f4f0e8;
+  --text-secondary: #bab9b4;
+  --text-muted: #a4a6ad;
+  --border: #333a47;
+  --sidebar-bg: #0c111a;
+  --sidebar-border: #262e3d;
+  --panel-sidebar-bg: #0e141e;
+  --topbar-bg: #101620;
+  --accent: #d7bc7d;
+  --accent-hover: #eed49a;
+  --accent-dim: rgb(215 188 125 / .16);
+  --accent-muted: rgb(215 188 125 / .12);
+  --msg-ai-bg: var(--bg-secondary);
+  --msg-ai-border: var(--border);
+  --msg-user-bg: #25251f;
+  --msg-user-border: #4a4131;
+  --mac-glass-fill: rgb(18 23 32 / .93);
+  --mac-glass-border: #363e4d;
+  --portal-glint: #d7bc7d;
+  --portal-light: rgb(255 215 151 / .23);
+  --portal-highlight: rgb(227 188 125 / .54);
+}
+
+[data-platform="windows"][data-theme="gold"][data-color-mode="light"] {
+  color-scheme: light;
+  --bg-primary: #eef0ee;
+  --bg-secondary: #fcfcfa;
+  --bg-tertiary: #e9ecea;
+  --bg-hover: #e2e6e4;
+  --text-primary: #18202e;
+  --text-secondary: #525d6a;
+  --text-muted: #606b79;
+  --border: #c8cecf;
+  --sidebar-bg: #e7ebe9;
+  --sidebar-border: #cfd5d4;
+  --panel-sidebar-bg: #e8ecea;
+  --topbar-bg: #f4f5f2;
+  --accent: #876428;
+  --accent-hover: #664713;
+  --accent-dim: rgb(135 100 40 / .14);
+  --accent-muted: rgb(135 100 40 / .09);
+  --msg-ai-bg: var(--bg-secondary);
+  --msg-ai-border: var(--border);
+  --msg-user-bg: #f2ede1;
+  --msg-user-border: #d8cdb6;
+  --mac-glass-fill: rgb(248 249 245 / .95);
+  --mac-glass-border: #d1d6d2;
+  --portal-glint: #76551d;
+  --portal-light: rgb(196 154 84 / .22);
+  --portal-highlight: rgb(135 100 40 / .51);
+}
+
+[data-platform="windows"][data-theme="gold"][data-color-mode] :is(.sidebar, .chat-topbar) {
+  background-color: var(--sidebar-bg);
+}
+
+[data-platform="windows"][data-theme="gold"] .brand-wordmark-work { color: var(--portal-glint); }
+
+[data-platform="windows"] .portal-welcome {
+  padding: 38px 32px;
+  border-radius: 24px;
+  background: radial-gradient(ellipse at 54% 42%, var(--portal-light), transparent 65%),
+    radial-gradient(ellipse at 32% 31%, var(--portal-ambient), transparent 72%);
+}
+
+[data-platform="windows"] .portal-lit {
+  position: relative;
+  isolation: isolate;
+}
+
+[data-platform="windows"] .portal-lit::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse 100px 54px at var(--portal-x, 50%) var(--portal-y, 50%), var(--portal-light), transparent);
+  transition: opacity 160ms ease-out;
+}
+
+[data-platform="windows"] .portal-lit:hover::after,
+[data-platform="windows"] .portal-lit:focus-visible::after,
+[data-platform="windows"] .task-center-row.portal-lit:focus-within::after,
+[data-platform="windows"] .command-palette.portal-lit:focus-within::after { opacity: 1; }
+
+[data-platform="windows"] .portal-lit:is(.nav-item.active, .nav-subitem.active),
+[data-platform="windows"] .command-palette [aria-selected="true"].portal-lit {
+  box-shadow: inset 2px 0 var(--portal-highlight);
+}
+
+[data-platform="windows"] .task-center-row.portal-lit:is(:hover, :focus-within) {
+  border-color: var(--portal-highlight);
+  box-shadow: inset 0 1px var(--portal-highlight);
+}
+
+[data-platform="windows"] .portal-metal-canvas {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+}
+
+[data-platform="windows"] .portal-button-clip {
+  position: fixed;
+  z-index: 2090;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+[data-platform="windows"] .portal-button-ripple {
+  position: absolute;
+  opacity: 0;
+  width: max(300px, 210%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, transparent 34%, var(--portal-light) 52%, var(--portal-highlight) 60%, transparent 72%);
+}
+
+[data-platform="windows"] .portal-button.portal-button-metal:is(.btn, .chat-send-button) {
+  border-radius: 999px;
+  border: 1px solid var(--portal-metal-edge);
+  background: linear-gradient(113deg, #202c40, #141923 56%, #283951);
+  color: var(--portal-metal-ink);
+  text-shadow: 0 1px 3px #080b12, 0 0 5px #080b12;
+  box-shadow: inset 0 1px rgb(255 255 255 / .20), 0 0 16px var(--portal-ambient);
+}
+
+[data-platform="windows"] .portal-button.portal-button-metal:disabled { opacity: .58; }
+
+[data-platform="windows"] .portal-metal-canvas {
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+[data-platform="windows"] [data-metal-ready] > .portal-metal-canvas { opacity: .72; }
+[data-platform="windows"] [data-metal-ready].portal-lit::after { opacity: 0; }
+
+[data-platform="windows"] .portal-button:focus-visible {
+  outline: 2px solid var(--portal-glint);
+  outline-offset: 3px;
+}
+
+[data-platform="windows"] .portal-theme-halo {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  pointer-events: none;
+  background: radial-gradient(circle at var(--halo-x) var(--halo-y), var(--portal-light), transparent 70%),
+    repeating-radial-gradient(circle at var(--halo-x) var(--halo-y), transparent 0 9%, var(--portal-ambient) 10%, transparent 11%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-platform="windows"] .portal-lit::after { transition: none; }
+}
+
+@media (forced-colors: active) {
+  [data-platform="windows"] .portal-lit::after,
+  [data-platform="windows"] .portal-metal-canvas,
+  [data-platform="windows"] .portal-button-clip { display: none; }
+  [data-platform="windows"] .portal-button.portal-button-metal:is(.btn, .chat-send-button) {
+    border-color: ButtonText;
+    color: ButtonText;
+    background: ButtonFace;
+    text-shadow: none;
+  }
+}
