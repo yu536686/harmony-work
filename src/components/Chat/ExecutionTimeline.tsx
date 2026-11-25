@@ -183,6 +183,9 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
 
   return (
     <section className={`execution-timeline is-${model.state}`} aria-label={t("chat.executionTitle")}>
+      {(model.state === "running" || model.state === "awaiting_approval") && (
+        <div className="execution-hud-progress" aria-hidden="true" />
+      )}
       {!completed && (model.steps.length > 0 || model.plan.length > 0) && (
         <div className="execution-hud-bar">
           <span className="execution-hud-status">

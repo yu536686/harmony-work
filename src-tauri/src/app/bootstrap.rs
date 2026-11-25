@@ -327,6 +327,13 @@ fn run_impl() {
                 }
             }
 
+            #[cfg(target_os = "windows")]
+            if let Some(window) = super::main_window::get(&app_handle) {
+                if let Err(error) = crate::windows_native_shell::install(&window) {
+                    tracing::warn!("Could not install Windows Mica shell: {error}");
+                }
+            }
+
             let app_data_dir = app_handle
                 .path()
                 .app_data_dir()
@@ -1197,6 +1204,7 @@ fn run_impl() {
             crate::mac_mobile_bridge::update_macos_mobile_bridge,
             crate::mac_mobile_bridge::close_macos_mobile_bridge,
             open_path,
+            crate::windows_native_shell::set_windows_shell_state,
             crate::mac_native_shell::set_macos_shell_state,
             crate::mac_native_shell::show_macos_dropdown,
             crate::mac_native_shell::close_macos_dropdown,

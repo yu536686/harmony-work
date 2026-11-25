@@ -91,8 +91,8 @@
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(ellipse 100px 54px at var(--portal-x, 50%) var(--portal-y, 50%), var(--portal-light), transparent);
-  transition: opacity 160ms ease-out;
+  background: radial-gradient(ellipse 150px 84px at var(--portal-x, 50%) var(--portal-y, 50%), var(--portal-light), transparent);
+  transition: opacity 180ms ease-out;
 }
 
 [data-platform="windows"] .portal-lit:hover::after,
@@ -134,16 +134,16 @@
   background: radial-gradient(circle, transparent 34%, var(--portal-light) 52%, var(--portal-highlight) 60%, transparent 72%);
 }
 
-[data-platform="windows"] .portal-button.portal-button-metal:is(.btn, .chat-send-button) {
+[data-platform="windows"] .portal-button.portal-button-metal:is(.btn, .chat-send-button, .nav-item) {
   border-radius: 999px;
   border: 1px solid var(--portal-metal-edge);
-  background: linear-gradient(113deg, #202c40, #141923 56%, #283951);
+  background: linear-gradient(135deg, #5b3fd6, #7654e8 52%, #a78bfa);
   color: var(--portal-metal-ink);
-  text-shadow: 0 1px 3px #080b12, 0 0 5px #080b12;
-  box-shadow: inset 0 1px rgb(255 255 255 / .20), 0 0 16px var(--portal-ambient);
+  text-shadow: 0 1px 2px rgb(24 14 66 / .45);
+  box-shadow: inset 0 1px rgb(255 255 255 / .26), 0 6px 20px var(--portal-ambient);
 }
 
-[data-platform="windows"] .portal-button.portal-button-metal:disabled { opacity: .58; }
+[data-platform="windows"] .portal-button.portal-button-metal:disabled { opacity: .45; }
 
 [data-platform="windows"] .portal-metal-canvas {
   width: 100%;
@@ -151,7 +151,7 @@
   opacity: 0;
 }
 
-[data-platform="windows"] [data-metal-ready] > .portal-metal-canvas { opacity: .72; }
+[data-platform="windows"] [data-metal-ready] > .portal-metal-canvas { opacity: .82; }
 [data-platform="windows"] [data-metal-ready].portal-lit::after { opacity: 0; }
 
 [data-platform="windows"] .portal-button:focus-visible {

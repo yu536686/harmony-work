@@ -21,6 +21,7 @@ pub mod lsp;
 mod mac_native_shell;
 mod mac_mobile_bridge;
 mod mac_update_panel;
+mod windows_native_shell;
 pub mod notify;
 pub mod pool;
 pub mod process;

@@ -150,7 +150,7 @@ function PaletteDialog({ onClose, onNavigate, quickActions }: Omit<CommandPalett
       </div>
       {hasMore && <p className="command-palette-more" role="status">结果已达上限，请细化查询</p>}
       <div className="command-palette-footer" aria-hidden="true">
-        <span>Harmony Atelier 指挥中心</span>
+        <span>Harmony Work 指挥中心</span>
         <span className="command-palette-footer-hints">
           <span>↑↓ 选择</span>
           <span>Enter 打开</span>

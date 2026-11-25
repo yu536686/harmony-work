@@ -4,14 +4,10 @@ import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
-  Bot,
   ChevronRight,
-  ClipboardList,
-  MessageSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Sparkles,
   Sun,
   UsersRound,
   Settings2,
@@ -58,7 +54,7 @@ import "./App.css";
 import "./macos.css";
 import "./windows.css";
 import "./components/PortalEffects/portalEffects.css";
-import "./themes/obsidianAtelier.css";
+import "./themes/spatialStudio.css";
 
 const Memory = lazy(() => import("./components/Memory"));
 const SchoolPage = lazy(() => import("./components/School"));
@@ -106,7 +102,6 @@ function readMigratedStorage(key: string, legacyKey: string): string | null {
 }
 
 interface WindowTitlebarProps {
-  activeTabLabel?: string;
   runningCount?: number;
   colorMode?: "light" | "dark";
   sidebarCollapsed?: boolean;
@@ -117,9 +112,8 @@ interface WindowTitlebarProps {
 }
 
 function WindowTitlebar({
-  activeTabLabel,
   runningCount = 0,
-  colorMode = "dark",
+  colorMode = "light",
   sidebarCollapsed = false,
   onOpenCommandPalette,
   onOpenTasks,
@@ -129,59 +123,54 @@ function WindowTitlebar({
   const appWindow = getCurrentWindow();
   return (
     <div
-      className="window-titlebar atelier-titlebar"
+      className="window-titlebar spatial-titlebar"
       data-tauri-drag-region
       onDoubleClick={() => { void appWindow.toggleMaximize(); }}
     >
-      <div className="atelier-titlebar-left" data-tauri-drag-region>
-        <div className="atelier-titlebar-brand">
-          <img src={PRODUCT_BRAND.iconPath} className="atelier-titlebar-logo" alt="" aria-hidden="true" />
-          <span className="atelier-titlebar-wordmark">HARMONY <span>WORK</span></span>
+      <div className="spatial-titlebar-left" data-tauri-drag-region>
+        <div className="spatial-titlebar-brand" data-tauri-drag-region>
+          <img src={PRODUCT_BRAND.iconPath} className="spatial-titlebar-logo" alt="" aria-hidden="true" />
+          <BrandWordmark className="spatial-titlebar-wordmark" />
+          <UpdateBadge />
         </div>
-        {activeTabLabel && (
-          <>
-            <span className="atelier-titlebar-divider" aria-hidden="true" />
-            <span className="atelier-titlebar-domain" data-tauri-drag-region>{activeTabLabel}</span>
-          </>
-        )}
         {runningCount > 0 && onOpenTasks && (
           <button
             type="button"
-            className="atelier-pulse-pill"
+            className="spatial-pulse-pill"
             onClick={onOpenTasks}
             onDoubleClick={(event) => event.stopPropagation()}
             title={`查看 ${runningCount} 个运行中的任务`}
           >
-            <span className="atelier-pulse-dot" aria-hidden="true" />
+            <span className="spatial-pulse-dot" aria-hidden="true" />
             <span>{runningCount} 运行中</span>
           </button>
         )}
       </div>
-      <div className="atelier-titlebar-center" onDoubleClick={(event) => event.stopPropagation()}>
+      <div className="spatial-titlebar-center" onDoubleClick={(event) => event.stopPropagation()}>
         {onOpenCommandPalette ? (
           <button
             type="button"
-            className="atelier-omni-trigger portal-lit"
+            className="spatial-omni-trigger portal-lit"
             onClick={onOpenCommandPalette}
             aria-label="打开搜索与命令面板"
           >
             <Search size={13} strokeWidth={2} aria-hidden="true" />
             <span>搜索会话、成果、项目或快速指令...</span>
-            <span className="atelier-kbd-group" aria-hidden="true">
-              <kbd className="atelier-kbd">Ctrl</kbd>
-              <kbd className="atelier-kbd">K</kbd>
+            <span className="spatial-kbd-group" aria-hidden="true">
+              <kbd className="spatial-kbd">Ctrl</kbd>
+              <kbd className="spatial-kbd">K</kbd>
             </span>
           </button>
         ) : (
           <div className="window-drag-region" data-tauri-drag-region />
         )}
       </div>
-      <div className="atelier-titlebar-right" onDoubleClick={(event) => event.stopPropagation()}>
+      <div className="spatial-titlebar-right" onDoubleClick={(event) => event.stopPropagation()}>
         {onToggleSidebar && (
           <button
             type="button"
-            className="atelier-titlebar-action"
-            title={sidebarCollapsed ? "展开导航栏" : "专注模式（收起导航栏）"}
+            className="spatial-titlebar-action"
+            title={sidebarCollapsed ? "展开导航栏" : "收起导航栏"}
             aria-label={sidebarCollapsed ? "展开导航栏" : "收起导航栏"}
             onClick={onToggleSidebar}
           >
@@ -191,8 +180,8 @@ function WindowTitlebar({
         {onToggleColorMode && (
           <button
             type="button"
-            className="atelier-titlebar-action"
-            title={colorMode === "dark" ? "切换陶瓷宣纸浅色" : "切换曜石鎏金深色"}
+            className="spatial-titlebar-action"
+            title={colorMode === "dark" ? "切换通透浅色模式" : "切换深邃暗色模式"}
             aria-label={colorMode === "dark" ? "切换浅色模式" : "切换深色模式"}
             onClick={(event) => onToggleColorMode(event.detail ? event : undefined)}
           >
@@ -243,12 +232,13 @@ function AppContent() {
   }, [showOnboarding]);
   const [activeTab, setActiveTab] = useState<Tab>("chat");
   const [marketingUser, setMarketingUser] = useState<MarketingUser | null>(() => readRememberedMarketingUser());
-  const [marketingExpanded, setMarketingExpanded] = useState(true);
-  const [creativeExpanded, setCreativeExpanded] = useState(true);
-  const [systemExpanded, setSystemExpanded] = useState(true);
-  const [collaborationExpanded, setCollaborationExpanded] = useState(
-    () => localStorage.getItem("harmony-work.collaboration-expanded") !== "false",
-  );
+  const [marketingExpanded, setMarketingExpanded] = useState(!IS_WINDOWS);
+  const [creativeExpanded, setCreativeExpanded] = useState(!IS_WINDOWS);
+  const [systemExpanded, setSystemExpanded] = useState(!IS_WINDOWS);
+  const [collaborationExpanded, setCollaborationExpanded] = useState(() => {
+    const saved = localStorage.getItem("harmony-work.collaboration-expanded");
+    return saved !== null ? saved !== "false" : !IS_WINDOWS;
+  });
   const [mobileBridgeOpen, setMobileBridgeOpen] = useState(false);
   const [mobileBridgeRevision, setMobileBridgeRevision] = useState(0);
   const [mobilePeerState, setMobilePeerState] = useState<"connecting" | "direct" | "fallback">("fallback");
@@ -408,7 +398,7 @@ function AppContent() {
   const [initialized, setInitialized] = useState(false);
   const [showBootstrap, setShowBootstrap] = useState(() => localStorage.getItem(BOOTSTRAP_STORAGE_KEY) !== "done");
   const [theme, setTheme] = useState<'violet' | 'gold'>(() => {
-    return (readMigratedStorage('workbuddy-theme', 'piscis-theme') as 'violet' | 'gold') || (IS_WINDOWS ? 'gold' : 'violet');
+    return (readMigratedStorage('workbuddy-theme', 'piscis-theme') as 'violet' | 'gold') || 'violet';
   });
   const selectTheme = (next: typeof theme, origin?: Pick<MouseEvent, "clientX" | "clientY">) => {
     if (next === theme) return;
@@ -417,11 +407,14 @@ function AppContent() {
   };
   const [colorMode, setColorMode] = useState<'light' | 'dark'>(() => {
     return (readMigratedStorage('workbuddy-color-mode', 'piscis-color-mode') as 'light' | 'dark')
-      || (IS_WINDOWS ? 'dark' : (IS_MACOS && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+      || (IS_MACOS && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   });
   useEffect(() => {
     if (IS_MACOS && isTauri()) {
       void invoke("set_macos_shell_state", { width: sidebarCollapsed ? 64 : 280, dark: colorMode === "dark" });
+    }
+    if (IS_WINDOWS && isTauri()) {
+      void invoke("set_windows_shell_state", { dark: colorMode === "dark" }).catch(() => {});
     }
   }, [sidebarCollapsed, colorMode]);
   const [followsSystemColorMode, setFollowsSystemColorMode] = useState(
@@ -780,19 +773,31 @@ function AppContent() {
         ? creativeExpanded
         : false);
 
-    const NavigationButton = item.action === "new-chat" ? PortalButton : "button";
+    const isNewChat = item.action === "new-chat";
     return (
       <Fragment key={item.id}>
-        <NavigationButton
-          className={`nav-item portal-lit ${item.action === "new-chat" ? "atelier-new-chat-cta" : ""} ${item.activeRoutes.includes(activeTab) ? "active" : ""}`}
-          onClick={() => handleNavigationItemClick(item)}
-          title={navigationLabel(item.label)}
-          aria-expanded={item.children ? expanded : undefined}
-        >
-          <span className="nav-icon"><Icon size={17} strokeWidth={1.8} /></span>
-          <span className="nav-label">{navigationLabel(item.label)}</span>
-          {item.children && <ChevronRight className="nav-caret sidebar-disclosure-chevron" data-expanded={expanded} size={14} aria-hidden="true" />}
-        </NavigationButton>
+        {isNewChat ? (
+          <PortalButton
+            metal={IS_WINDOWS}
+            className={`nav-item portal-lit spatial-new-chat-cta ${item.activeRoutes.includes(activeTab) ? "active" : ""}`}
+            onClick={() => handleNavigationItemClick(item)}
+            title={navigationLabel(item.label)}
+          >
+            <span className="nav-icon"><Icon size={16} strokeWidth={1.9} /></span>
+            <span className="nav-label">{navigationLabel(item.label)}</span>
+          </PortalButton>
+        ) : (
+          <button
+            className={`nav-item portal-lit ${item.activeRoutes.includes(activeTab) ? "active" : ""}`}
+            onClick={() => handleNavigationItemClick(item)}
+            title={navigationLabel(item.label)}
+            aria-expanded={item.children ? expanded : undefined}
+          >
+            <span className="nav-icon"><Icon size={16} strokeWidth={1.8} /></span>
+            <span className="nav-label">{navigationLabel(item.label)}</span>
+            {item.children && <ChevronRight className="nav-caret sidebar-disclosure-chevron" data-expanded={expanded} size={14} aria-hidden="true" />}
+          </button>
+        )}
         {item.children && <SidebarDisclosure expanded={expanded}>
           <div className="nav-subitems">
             {item.children.map((child) => (
@@ -848,67 +853,17 @@ function AppContent() {
     }
   };
   const runningSessionsCount = Object.values(runningSessions).filter(Boolean).length;
-  const activeTabLabelMap: Partial<Record<Tab, string>> = {
-    chat: "工作台",
-    "task-center": "任务舱 · 任务中心",
-    workflows: "任务舱 · 交付流程",
-    scheduler: "任务舱 · 定时任务",
-    "creative-image": "工坊 · Harvis 图片创作",
-    "creative-music": "工坊 · Harvis 音乐创作",
-    "marketing-assets": "工坊 · 素材库",
-    "watch-library": "工坊 · 腕表如诗看板",
-    "marketing-dashboard": "工坊 · 数据看板",
-    "harmony-cut": "工坊 · 商摄快剪",
-    skills: "智能体 · 技能市场",
-    team: "智能体 · 团队",
-    members: "智能体 · 成员",
-    experts: "智能体 · 专家",
-    memory: "智能体 · 长期记忆",
-    settings: "系统设置",
-    account: "个人账户",
-    about: "关于 Harmony Work",
-  };
   const toggleColorMode = (origin?: Pick<MouseEvent, "clientX" | "clientY">) => {
     if (IS_WINDOWS) playThemeHalo(origin);
     setFollowsSystemColorMode(false);
     setColorMode((m) => (m === "dark" ? "light" : "dark"));
   };
-  const atelierDomains = [
-    {
-      id: "workspace",
-      label: "工作台",
-      icon: MessageSquare,
-      active: activeTab === "chat",
-      onClick: () => setActiveTab("chat"),
-    },
-    {
-      id: "missions",
-      label: "任务舱",
-      icon: ClipboardList,
-      active: ["task-center", "workflows", "scheduler"].includes(activeTab),
-      onClick: () => navigateTab("task-center"),
-    },
-    {
-      id: "studio",
-      label: "工坊",
-      icon: Sparkles,
-      active: ["creative-image", "creative-music", "marketing-assets", "watch-library", "marketing-dashboard", "harmony-cut"].includes(activeTab),
-      onClick: () => navigateTab(marketingUser?.accountType === "marketing" ? "watch-library" : "creative-image"),
-    },
-    {
-      id: "agents",
-      label: "智能体",
-      icon: Bot,
-      active: ["team", "members", "experts", "skills", "memory"].includes(activeTab),
-      onClick: () => navigateTab("skills"),
-    },
-  ];
   const paletteQuickActions = [
     { id: "new-chat", label: "＋ 新建对话", onRun: () => { setActiveTab("chat"); setNewChatRequest((value) => value + 1); } },
     { id: "task-center", label: "任务中心", onRun: () => navigateTab("task-center") },
     { id: "creative-image", label: "AI 图片创作", onRun: () => navigateTab("creative-image") },
     ...(marketingUser?.accountType === "marketing" ? [{ id: "watch-library", label: "腕表如诗看板", onRun: () => navigateTab("watch-library") }] : []),
-    { id: "toggle-color", label: colorMode === "dark" ? "切换浅色宣纸" : "切换深色曜石", onRun: () => toggleColorMode() },
+    { id: "toggle-color", label: colorMode === "dark" ? "切换通透浅色" : "切换深邃暗色", onRun: () => toggleColorMode() },
     { id: "settings", label: "系统设置", onRun: () => navigateTab("settings") },
   ];
 
@@ -942,26 +897,6 @@ function AppContent() {
         </div>
         <div className="sidebar-body">
         <button type="button" className="sidebar-search" title="搜索与命令" aria-label="搜索与命令" onClick={() => setSearchOpen(true)}><Search size={16} /><span>搜索</span></button>
-        {IS_WINDOWS && (
-          <div className="atelier-domain-strip" role="navigation" aria-label="核心工作域">
-            {atelierDomains.map((domain) => {
-              const Icon = domain.icon;
-              return (
-                <button
-                  key={domain.id}
-                  type="button"
-                  className={`atelier-domain-pill portal-lit ${domain.active ? "is-active" : ""}`}
-                  title={domain.label}
-                  aria-current={domain.active ? "page" : undefined}
-                  onClick={domain.onClick}
-                >
-                  <Icon size={15} strokeWidth={1.9} aria-hidden="true" />
-                  <span>{domain.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
         <nav className="sidebar-nav" aria-label="功能模块">
           <div className="sidebar-section-label">工作</div>
           {WORKSPACE_NAVIGATION.work.map(renderNavigationItem)}
@@ -1160,7 +1095,6 @@ function AppContent() {
       )}
     </div>,
     {
-      activeTabLabel: activeTabLabelMap[activeTab] ?? "工作台",
       runningCount: runningSessionsCount,
       colorMode,
       sidebarCollapsed,

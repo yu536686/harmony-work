@@ -4,16 +4,15 @@ import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import {
+  ArrowUp,
   BrainCircuit,
   FolderOpen,
-  Paperclip,
+  Monitor,
   Search,
-  SendHorizontal,
   Sparkles,
   Square,
   PanelRightOpen,
   MessageSquareText,
-  UserRound,
   FileOutput,
   FileText,
   Plus,
@@ -32,7 +31,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { RootState, chatActions, sessionsActions, skillsActions, ToolStep, StreamingState, PlanTodoItem, ContextUsageSnapshot } from "../../store";
-import { artifactsApi, chatApi, journalApi, sessionsApi, gatewayApi, koiApi, AgentEventType, ChannelInfo, type ChatMessage, type Session, type SessionArtifact, type JournalChange, type KoiWithStats } from "../../services/tauri";
+import { artifactsApi, chatApi, journalApi, sessionsApi, gatewayApi, AgentEventType, ChannelInfo, type ChatMessage, type Session, type SessionArtifact, type JournalChange, type KoiWithStats } from "../../services/tauri";
 import { openPath, skillsApi, type Skill } from "../../services/tauri";
 import { ideApi } from "../../services/tauri/ide";
 import { buildAttachmentFromBlob, buildAttachmentFromPath, isImageFilename, type PendingAttachmentItem } from "./composerUtils";
@@ -650,7 +649,6 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     () => composerSelectableSkills(reduxSkills),
     [reduxSkills],
   );
-  const [koiList, setKoiList] = useState<KoiWithStats[]>([]);
   const [gatewayChannels, setGatewayChannels] = useState<ChannelInfo[]>([]);
   const [gatewayConnecting, setGatewayConnecting] = useState(false);
   const [gatewayDisconnecting, setGatewayDisconnecting] = useState(false);
@@ -1967,7 +1965,6 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     };
     refreshSkills();
     const unlistenSkills = listen("skills_changed", refreshSkills);
-    koiApi.list().then(setKoiList).catch(() => setKoiList([]));
     return () => { unlistenSkills.then((fn) => fn()).catch(() => {}); };
   }, [dispatch]);
 
@@ -2140,41 +2137,6 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   const removeSkill = useCallback((skillId: string) => {
     setSelectedSkills((prev) => prev.filter((s) => s.id !== skillId));
   }, []);
-
-  const selectKoi = useCallback((koiId: string) => {
-    if (koiId === "__manage__") {
-      setComposerMenuOpen(null);
-      onNavigateTab?.("school", { schoolSubTab: "koi" });
-      return;
-    }
-    if (!koiId) {
-      setSelectedKoi(null);
-      return;
-    }
-    const koi = koiList.find((k) => k.id === koiId) ?? null;
-    setSelectedKoi(koi);
-  }, [koiList, onNavigateTab]);
-
-  const koiMenuItems = useMemo((): ComposerMenuItem[] => {
-    const rows: ComposerMenuItem[] = [
-      {
-        id: "",
-        label: t("chat.koiDefaultOption"),
-        icon: "🙋‍♂️",
-        selected: !selectedKoi,
-      },
-      { id: "__manage__", label: t("chat.manageKois"), action: true },
-    ];
-    for (const k of koiList) {
-      rows.push({
-        id: k.id,
-        label: `${k.name} (${k.role})`,
-        icon: k.icon,
-        selected: selectedKoi?.id === k.id,
-      });
-    }
-    return rows;
-  }, [koiList, selectedKoi, t]);
 
   const modelMenuItems = useMemo((): ComposerMenuItem[] => {
     const rows: ComposerMenuItem[] = [
@@ -3001,9 +2963,9 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
             <span>{kindLabel(sessionFilter)}</span>
             {displaySession && <strong>{displaySession.title?.replace(/^Piscis CLI/, "小亨 CLI") ?? t("chat.defaultTitle")}</strong>}
           </div>
-          <div className="atelier-topbar-meta">
+          <div className="spatial-topbar-meta">
             {!isDraft && displayedWorkspace && (
-              <span className="atelier-workspace-pill" title={displayedWorkspace}>
+              <span className="spatial-workspace-pill" title={displayedWorkspace}>
                 <FolderOpen size={12} strokeWidth={1.8} aria-hidden="true" />
                 <span>{displayedWorkspace.split(/[\\/]/).filter(Boolean).pop() || displayedWorkspace}</span>
               </span>
@@ -3011,7 +2973,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
             {workbenchScope && (
               <button
                 type="button"
-                className={`chat-workbench-toggle${workbenchOpen ? " active" : ""}`}
+                className={`chat-workbench-toggle portal-lit${workbenchOpen ? " active" : ""}`}
                 onClick={() => setWorkbenchOpenBySession((current) => ({
                   ...current,
                   [workbenchScope]: !workbenchOpen,
@@ -3021,7 +2983,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
               >
                 <PanelRightOpen size={16} strokeWidth={1.8} />
                 {activeArtifacts.length > 0 && (
-                  <span className="atelier-canvas-badge">{activeArtifacts.length}</span>
+                  <span className="spatial-canvas-badge">{activeArtifacts.length}</span>
                 )}
               </button>
             )}
@@ -3247,13 +3209,38 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
               onDrop={(event) => { void handleComposerDrop(event); }}
             >
               {isDraft && (
-                <div className="atelier-draft-header">
-                  <span className="atelier-draft-eyebrow">HARMONY ATELIER · 2.0</span>
-                  <h1 className="chat-draft-greeting">{displayName?.trim()
-                    ? t("chat.draftTitleNamed", { name: displayName.trim() })
-                    : t("chat.draftTitle")}</h1>
-                </div>
+                <h1 className="chat-draft-greeting">{displayName?.trim()
+                  ? t("chat.draftTitleNamed", { name: displayName.trim() })
+                  : t("chat.draftTitle")}</h1>
               )}
+              <div className="spatial-composer-tray">
+                <div className="spatial-composer-tray-left">
+                  <span className="spatial-machine-badge">
+                    <Monitor size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <span>此计算机</span>
+                  </span>
+                  <div className="composer-selector workspace-selector">
+                    <ComposerDropdown
+                      menuId="workspace"
+                      icon={<FolderOpen size={14} strokeWidth={1.8} />}
+                      triggerLabel={workspaceTriggerLabel}
+                      triggerTitle={displayedWorkspace || t("chat.workspaceLabel")}
+                      items={workspaceMenuItems}
+                      open={composerMenuOpen === "workspace"}
+                      onOpenChange={(open) => setComposerMenuOpen(open ? "workspace" : null)}
+                      onSelect={(id) => { void handleWorkspaceMenuSelect(id); }}
+                      disabled={running}
+                      variant="wide"
+                      placement="above"
+                    />
+                  </div>
+                </div>
+                <ContextUsageRing
+                  usage={displaySessionId ? contextUsage[displaySessionId] : undefined}
+                  t={t}
+                />
+              </div>
+              <div className="spatial-composer-card">
               {reviewChanges.length > 0 && (
                 <div className="review-bar">
                   <div className="review-head">
@@ -3360,56 +3347,17 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                 disabled={running}
               />
               <div className="input-actions">
-                <div className="composer-selectors">
-                  <div className="composer-selector workspace-selector">
-                    <ComposerDropdown
-                      menuId="workspace"
-                      icon={<FolderOpen size={14} strokeWidth={1.8} />}
-                      triggerLabel={workspaceTriggerLabel}
-                      triggerTitle={displayedWorkspace || t("chat.workspaceLabel")}
-                      items={workspaceMenuItems}
-                      open={composerMenuOpen === "workspace"}
-                      onOpenChange={(open) => setComposerMenuOpen(open ? "workspace" : null)}
-                      onSelect={(id) => { void handleWorkspaceMenuSelect(id); }}
-                      disabled={running}
-                      variant="wide"
-                      placement="above"
-                    />
-                  </div>
-                  <div className="composer-selector koi-selector">
-                    <ComposerDropdown
-                      menuId="koi"
-                      icon={<UserRound size={14} strokeWidth={1.8} />}
-                      triggerLabel={
-                        selectedKoi
-                          ? `${selectedKoi.icon} ${selectedKoi.name}`
-                          : t("chat.koiSelectPlaceholder")
-                      }
-                      items={koiMenuItems}
-                      open={composerMenuOpen === "koi"}
-                      onOpenChange={(open) => setComposerMenuOpen(open ? "koi" : null)}
-                      onSelect={selectKoi}
-                      disabled={running}
-                      searchPlaceholder={t("chat.composerSearchKoi")}
-                      emptyLabel={t("ide.noResults")}
-                      placement="above"
-                    />
-                  </div>
-                  <div className="composer-selector model-selector">
-                    <ComposerDropdown
-                      menuId="model"
-                      icon={<BrainCircuit size={14} strokeWidth={1.8} />}
-                      triggerLabel={selectedModelLabel}
-                      items={modelMenuItems}
-                      open={composerMenuOpen === "model"}
-                      onOpenChange={(open) => setComposerMenuOpen(open ? "model" : null)}
-                      onSelect={(id) => setSelectedModelOverride(id)}
-                      disabled={running}
-                      searchPlaceholder={t("chat.modelSelectPlaceholder")}
-                      emptyLabel={t("ide.noResults")}
-                      placement="above"
-                    />
-                  </div>
+                <div className="spatial-composer-left">
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    onClick={handleAttach}
+                    disabled={running}
+                    title={t("chat.attachFile")}
+                    aria-label={t("chat.attachFile")}
+                  >
+                    <Plus size={18} strokeWidth={2} />
+                  </button>
                   <div className="composer-selector skill-selector">
                     <ComposerDropdown
                       menuId="skill"
@@ -3426,47 +3374,63 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                       placement="above"
                     />
                   </div>
+                  {displaySessionId && (
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      onClick={handleShowContextPreview}
+                      disabled={contextPreviewLoading}
+                      title={t("chat.debugContextTitle")}
+                      aria-label={t("chat.debugContextTitle")}
+                    >
+                      {contextPreviewLoading ? "…" : <Search size={15} strokeWidth={1.8} />}
+                    </button>
+                  )}
                 </div>
-                <ContextUsageRing
-                  usage={displaySessionId ? contextUsage[displaySessionId] : undefined}
-                  t={t}
-                />
-                <button
-                  type="button"
-                  className="btn-icon"
-                  onClick={handleAttach}
-                  disabled={running}
-                  title={t("chat.attachFile")}
-                >
-                  <Paperclip size={16} strokeWidth={1.8} />
-                </button>
-                <button
-                  type="button"
-                  className="btn-icon"
-                  onClick={handleShowContextPreview}
-                  disabled={contextPreviewLoading || !displaySessionId}
-                  title={t("chat.debugContextTitle")}
-                >
-                  {contextPreviewLoading ? "…" : <Search size={16} strokeWidth={1.8} />}
-                </button>
-                {running ? (
-                  <button className="btn btn-danger" onClick={handleCancel}>
-                    <Square size={14} fill="currentColor" />
-                    <span>{t("common.stop")}</span>
-                  </button>
-                ) : (
-                  <>{sharedTurnLabel && <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>{sharedTurnLabel}</span>}
-                  <PortalButton
-                    buttonRef={sendButton}
-                    metal={isDraft}
-                    className="btn btn-primary chat-send-button"
-                    onClick={handleSend}
-                    disabled={!canSend || sharedTurnBusy}
-                  >
-                    <span>{t("common.send")}</span>
-                    <SendHorizontal size={15} strokeWidth={2} />
-                  </PortalButton></>
-                )}
+                <div className="spatial-composer-right">
+                  <div className="composer-selector model-selector">
+                    <ComposerDropdown
+                      menuId="model"
+                      icon={<BrainCircuit size={14} strokeWidth={1.8} />}
+                      triggerLabel={selectedModelLabel}
+                      items={modelMenuItems}
+                      open={composerMenuOpen === "model"}
+                      onOpenChange={(open) => setComposerMenuOpen(open ? "model" : null)}
+                      onSelect={(id) => setSelectedModelOverride(id)}
+                      disabled={running}
+                      searchPlaceholder={t("chat.modelSelectPlaceholder")}
+                      emptyLabel={t("ide.noResults")}
+                      placement="above"
+                    />
+                  </div>
+                  {running ? (
+                    <button
+                      type="button"
+                      className="btn btn-danger spatial-stop-circle"
+                      onClick={handleCancel}
+                      title={t("common.stop")}
+                      aria-label={t("common.stop")}
+                    >
+                      <Square size={13} fill="currentColor" />
+                    </button>
+                  ) : (
+                    <>
+                      {sharedTurnLabel && <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>{sharedTurnLabel}</span>}
+                      <PortalButton
+                        buttonRef={sendButton}
+                        metal
+                        className="btn btn-primary chat-send-button spatial-send-circle"
+                        onClick={handleSend}
+                        disabled={!canSend || sharedTurnBusy}
+                        title={t("common.send")}
+                        aria-label={t("common.send")}
+                      >
+                        <ArrowUp size={17} strokeWidth={2.3} />
+                      </PortalButton>
+                    </>
+                  )}
+                </div>
+              </div>
               </div>
               {isDraft && (
                 <AtelierLaunchpad
