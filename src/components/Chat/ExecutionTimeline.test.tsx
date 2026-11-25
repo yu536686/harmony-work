@@ -41,13 +41,18 @@ const model = (overrides: Partial<TurnExecutionModel> = {}): TurnExecutionModel 
 });
 
 describe("ExecutionTimeline", () => {
-  it("呈现明确状态，完成步骤默认折叠且可展开", async () => {
+  it("执行中仅展示当前单步滚轮，手动展开后才显示全部步骤并支持切换详情", async () => {
     const onToggleStep = vi.fn();
     const current = model();
     const { rerender } = render(
       <ExecutionTimeline model={current} onToggleStep={onToggleStep} />,
     );
 
+    // Default collapsed ticker shows active step only, not stacked previous steps
+    expect(screen.getByText("npm test -- --run")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /读取文件/ })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "展开全部执行步骤" }));
     expect(screen.getAllByLabelText("已完成").length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText("执行中").length).toBeGreaterThan(0);
     expect(screen.queryByText("E:/workspace/materials")).not.toBeInTheDocument();
@@ -69,10 +74,11 @@ describe("ExecutionTimeline", () => {
     expect(screen.getByText("E:/workspace/materials")).toBeVisible();
   });
 
-  it("allows a keyboard user to expand a completed step", async () => {
+  it("allows a keyboard user to expand steps and toggle a completed step", async () => {
     const onToggleStep = vi.fn();
     render(<ExecutionTimeline model={model()} onToggleStep={onToggleStep} />);
 
+    await userEvent.click(screen.getByRole("button", { name: "展开全部执行步骤" }));
     const step = screen.getByRole("button", { name: /读取文件/ });
     step.focus();
     await userEvent.keyboard("{Enter}");
@@ -105,7 +111,7 @@ describe("ExecutionTimeline", () => {
     expect(screen.queryByText("不应显示的隐藏推理")).not.toBeInTheDocument();
   });
 
-  it("成功时收起工具步骤，但可查看；失败仍显示失败步骤", async () => {
+  it("成功时收起工具步骤，但可查看；失败自动展开显示失败步骤", async () => {
     const options = { onToggleStep: vi.fn() };
     const steps = model().steps.map((step) => ({ ...step, state: "completed" as const }));
     const { rerender } = render(<ExecutionTimeline {...options} model={model({ state: "completed", steps, plan: [] })} />);
@@ -121,10 +127,12 @@ describe("ExecutionTimeline", () => {
     expect(screen.getByText("文件不存在")).toBeVisible();
   });
 
-  it("流式摘要在当前轮次保持展开并标记正在思考", () => {
+  it("流式思考在无工具步骤时于滚动条显示正在思考，展开后展示思考全文", async () => {
     render(
       <ExecutionTimeline
         model={model({
+          steps: [],
+          plan: [],
           reasoning: [
             {
               id: "reasoning-1",
@@ -138,8 +146,8 @@ describe("ExecutionTimeline", () => {
       />,
     );
 
-    expect(screen.getByText("正在对比参考素材")).toBeVisible();
     expect(screen.getByLabelText("正在思考")).toBeVisible();
+    expect(screen.getByText("正在对比参考素材")).toBeVisible();
   });
 
   it("空闲且没有内容时不渲染占位面板", () => {

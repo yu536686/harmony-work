@@ -30,7 +30,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { RootState, chatActions, sessionsActions, skillsActions, ToolStep, StreamingState, PlanTodoItem, ContextUsageSnapshot } from "../../store";
+import { RootState, chatActions, sessionsActions, skillsActions, ToolStep, StreamingState, PlanTodoItem } from "../../store";
 import { artifactsApi, chatApi, journalApi, sessionsApi, gatewayApi, AgentEventType, ChannelInfo, type ChatMessage, type Session, type SessionArtifact, type JournalChange, type KoiWithStats } from "../../services/tauri";
 import { openPath, skillsApi, type Skill } from "../../services/tauri";
 import { ideApi } from "../../services/tauri/ide";
@@ -43,6 +43,8 @@ import remarkGfm from "remark-gfm";
 import InteractiveCard from "./InteractiveCard";
 import ExecutionTimeline from "./ExecutionTimeline";
 import AtelierLaunchpad, { mergeStarterPrompt } from "./AtelierLaunchpad";
+import SiriFluidOrb from "./SiriFluidOrb";
+import ModelUsageFooter from "./ModelUsageFooter";
 import ConversationContextMenu, { type ConversationMenuAction } from "./ConversationContextMenu";
 import { artifactFileActions, canUseFileMenu, type OpenArtifactMenu } from "./artifactFileMenu";
 import WorkbenchPanel, { type WorkbenchBrowserTarget } from "./WorkbenchPanel";
@@ -336,126 +338,6 @@ function formatContextTime(value: string | null | undefined): string | null {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
   return date.toLocaleString();
-}
-
-/** Tiny ring progress indicator for current-context-vs-compaction-trigger.
- *
- *  The ring fills 0–100% where 100% = `triggerThreshold` (the 60%-of-budget line
- *  at which Level-2 proactive compaction fires). Readings above 100% overflow
- *  visually (full ring + red) to indicate we're above the trigger line.
- *
- *  Color ramp: cool → warm → alert as the estimate approaches the trigger.
- */
-function ContextUsageRing({
-  usage,
-  t,
-}: {
-  usage: ContextUsageSnapshot | undefined;
-  t: (key: string, options?: Record<string, unknown>) => string;
-}) {
-  if (!usage || usage.triggerThreshold <= 0) return null;
-  const pct = (usage.estimatedInputTokens / usage.triggerThreshold) * 100;
-  const displayPct = Math.min(100, Math.max(0, pct));
-  const size = 22;
-  const stroke = 2.5;
-  const radius = (size - stroke) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - displayPct / 100);
-  let color = "var(--accent, #4a9eff)";
-  if (pct >= 100) color = "#dc3545";
-  else if (pct >= 80) color = "var(--context-usage-hot, var(--accent-hover, var(--accent)))";
-  else if (pct >= 60) color = "var(--context-usage-warn, var(--accent))";
-  else if (pct >= 40) color = "var(--context-usage-caution, var(--accent))";
-  // p8 — optional per-layer breakdown appended to the tooltip as a
-  // stacked summary. We roll the five layered-prompt slots (persona
-  // / scene / memory / project / platform_hint) into a single "system"
-  // line for compactness, and only surface layers whose weight is
-  // non-trivial to keep the tooltip scannable.
-  const breakdownLines: string[] = [];
-  if (usage.layeredBreakdown) {
-    const bd = usage.layeredBreakdown;
-    const systemPrompt =
-      bd.persona + bd.scene + bd.memory + bd.project + bd.platform_hint;
-    const entries: Array<[string, number]> = [
-      [t("chat.contextRingLayerSystem"), systemPrompt],
-      [t("chat.contextRingLayerTools"), bd.tool_defs],
-      [t("chat.contextRingLayerHistory"), bd.history_text],
-      [t("chat.contextRingLayerToolResultsFull"), bd.history_tool_result_full],
-      [t("chat.contextRingLayerToolResultsReceipt"), bd.history_tool_result_receipt],
-      [t("chat.contextRingLayerSummary"), bd.rolling_summary],
-      [t("chat.contextRingLayerStateFrame"), bd.state_frame],
-      [t("chat.contextRingLayerVision"), bd.vision],
-    ];
-    const meaningful = entries.filter(([, v]) => v >= 32);
-    if (meaningful.length > 0) {
-      breakdownLines.push(t("chat.contextRingLayeredHeader"));
-      for (const [label, value] of meaningful) {
-        breakdownLines.push(`  · ${label}: ${formatTokenCount(value)}`);
-      }
-    }
-  }
-  const tooltip = [
-    t("chat.contextRingTitle"),
-    t("chat.contextRingEstimate", {
-      estimated: formatTokenCount(usage.estimatedInputTokens),
-      trigger: formatTokenCount(usage.triggerThreshold),
-      budget: formatTokenCount(usage.totalInputBudget),
-      pct: pct.toFixed(0),
-    }),
-    t("chat.contextRingCumulative", {
-      input: formatTokenCount(usage.cumulativeInputTokens),
-      output: formatTokenCount(usage.cumulativeOutputTokens),
-    }),
-    usage.rollingSummaryVersion > 0
-      ? t("chat.contextRingSummary", { version: usage.rollingSummaryVersion })
-      : t("chat.contextRingNoSummary"),
-    usage.autoCompactThreshold > 0
-      ? t("chat.contextRingAutoCompact", {
-          threshold: formatTokenCount(usage.autoCompactThreshold),
-        })
-      : t("chat.contextRingAutoCompactDisabled"),
-    ...breakdownLines,
-  ].join("\n");
-  const label = `${Math.round(pct)}%`;
-  return (
-    <div className="context-usage-ring" title={tooltip} aria-label={tooltip}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="var(--border)"
-          strokeWidth={stroke}
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={color}
-          strokeWidth={stroke}
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
-          strokeLinecap="round"
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-          style={{ transition: "stroke-dashoffset 0.3s ease, stroke 0.3s ease" }}
-        />
-        <text
-          x={size / 2}
-          y={size / 2}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fill={color}
-          fontSize="6.5"
-          fontWeight="600"
-          style={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {label}
-        </text>
-      </svg>
-    </div>
-  );
 }
 
 export type ChatNavigateTab = (
@@ -2138,17 +2020,17 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     setSelectedSkills((prev) => prev.filter((s) => s.id !== skillId));
   }, []);
 
+  const defaultModelItemId = useMemo(() => {
+    const currentSettings = settings as Settings | null;
+    const configured = (currentSettings?.model || currentSettings?.enabled_models?.[0] || "").trim();
+    return configured ? `current::${configured}` : "";
+  }, [settings]);
+
   const modelMenuItems = useMemo((): ComposerMenuItem[] => {
-    const rows: ComposerMenuItem[] = [
-      {
-        id: "",
-        label: t("chat.modelDefaultOption"),
-        icon: "🧠",
-        selected: !selectedModelOverride,
-      },
-    ];
+    const rows: ComposerMenuItem[] = [];
     const currentSettings = settings as Settings | null;
     if (!currentSettings) return rows;
+    const activeId = selectedModelOverride || defaultModelItemId;
     const addModel = (id: string, model: string, labelPrefix?: string) => {
       const m = model.trim();
       if (!m) return;
@@ -2157,13 +2039,12 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
       rows.push({
         id: itemId,
         label: labelPrefix ? `${labelPrefix} · ${m}` : m,
-        icon: "🧠",
-        selected: selectedModelOverride === itemId,
+        selected: activeId === itemId,
       });
     };
     const globalModels = Array.from(new Set([
-      ...(currentSettings.enabled_models ?? []),
       currentSettings.model,
+      ...(currentSettings.enabled_models ?? []),
     ].filter(Boolean) as string[]));
     if (mainChatCapability(currentSettings.provider).selectable) globalModels.forEach((m) => addModel("current", m));
     for (const p of currentSettings.llm_providers ?? []) {
@@ -2171,13 +2052,21 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
       const models = [p.model, ...(p.enabled_models ?? [])].filter(Boolean) as string[];
       models.forEach((m) => addModel(`named:${p.id}`, m, p.label || p.id));
     }
+    if (rows.length > 0 && !rows.some((row) => row.selected)) {
+      rows[0] = { ...rows[0], selected: true };
+    }
     return rows;
-  }, [settings, selectedModelOverride, t]);
+  }, [settings, selectedModelOverride, defaultModelItemId]);
 
   const selectedModelLabel = useMemo(() => {
-    if (!selectedModelOverride) return t("chat.modelDefaultOption");
-    return modelMenuItems.find((item) => item.id === selectedModelOverride)?.label ?? selectedModelOverride.split("::").pop() ?? selectedModelOverride;
-  }, [modelMenuItems, selectedModelOverride, t]);
+    const activeId = selectedModelOverride || defaultModelItemId;
+    const matched = modelMenuItems.find((item) => item.id === activeId) ?? modelMenuItems[0];
+    if (matched?.label) return matched.label;
+    const configured = ((settings as Settings | null)?.model || "").trim();
+    if (configured) return configured;
+    if (selectedModelOverride) return selectedModelOverride.split("::").pop() ?? selectedModelOverride;
+    return "Model";
+  }, [modelMenuItems, selectedModelOverride, defaultModelItemId, settings]);
 
   const skillMenuItems = useMemo((): ComposerMenuItem[] => {
     const selectedIds = new Set(selectedSkills.map((s) => s.id));
@@ -3114,12 +3003,10 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                     {streamingCurrent ? (
                       <>
                         <MessageContent content={streamingCurrent} onOpenHarmonyCut={(projectId) => onNavigateTab?.("harmony-cut", { projectId, sessionId: displaySessionId })} onOpenArtifact={openArtifactInWorkbench} onOpenBrowser={openBrowserInWorkbench} />
-                        <span className="cursor-blink">▋</span>
+                        <SiriFluidOrb size="sm" label="小亨正在生成..." />
                       </>
                     ) : (
-                      <span className="thinking-dots">
-                        <span /><span /><span />
-                      </span>
+                      <SiriFluidOrb size="md" label="小亨正在思考..." />
                     )}
                   </div>
                 </div>
@@ -3222,7 +3109,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                   <div className="composer-selector workspace-selector">
                     <ComposerDropdown
                       menuId="workspace"
-                      icon={<FolderOpen size={14} strokeWidth={1.8} />}
+                      icon={<FolderOpen size={13} strokeWidth={1.8} />}
                       triggerLabel={workspaceTriggerLabel}
                       triggerTitle={displayedWorkspace || t("chat.workspaceLabel")}
                       items={workspaceMenuItems}
@@ -3235,10 +3122,6 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                     />
                   </div>
                 </div>
-                <ContextUsageRing
-                  usage={displaySessionId ? contextUsage[displaySessionId] : undefined}
-                  t={t}
-                />
               </div>
               <div className="spatial-composer-card">
               {reviewChanges.length > 0 && (
@@ -3391,16 +3274,27 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                   <div className="composer-selector model-selector">
                     <ComposerDropdown
                       menuId="model"
+                      headerTitle="Model"
                       icon={<BrainCircuit size={14} strokeWidth={1.8} />}
                       triggerLabel={selectedModelLabel}
                       items={modelMenuItems}
                       open={composerMenuOpen === "model"}
                       onOpenChange={(open) => setComposerMenuOpen(open ? "model" : null)}
-                      onSelect={(id) => setSelectedModelOverride(id)}
+                      onSelect={(id) => setSelectedModelOverride(id === defaultModelItemId ? "" : id)}
                       disabled={running}
                       searchPlaceholder={t("chat.modelSelectPlaceholder")}
                       emptyLabel={t("ide.noResults")}
                       placement="above"
+                      footer={
+                        <ModelUsageFooter
+                          usage={displaySessionId ? contextUsage[displaySessionId] : undefined}
+                          modelName={selectedModelLabel}
+                          onOpenUsagePanel={workbenchScope ? () => {
+                            setComposerMenuOpen(null);
+                            setWorkbenchOpenBySession((current) => ({ ...current, [workbenchScope]: true }));
+                          } : undefined}
+                        />
+                      }
                     />
                   </div>
                   {running ? (

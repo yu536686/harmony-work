@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
 import "./AppDropdown.css";
 
 export type AppMenuItem = {
@@ -22,6 +23,8 @@ export type AppDropdownProps = {
   onSelect: (id: string) => void;
   disabled?: boolean;
   icon?: ReactNode;
+  headerTitle?: string;
+  footer?: ReactNode;
   searchPlaceholder?: string;
   emptyLabel?: string;
   closeOnSelect?: boolean;
@@ -33,6 +36,8 @@ export type AppDropdownProps = {
 export default function AppDropdown({
   menuId,
   icon,
+  headerTitle,
+  footer,
   triggerLabel,
   triggerTitle,
   items,
@@ -154,6 +159,7 @@ export default function AppDropdown({
   const showSearch = items.length >= 6 || Boolean(searchPlaceholder);
   const panelPlacementClass =
     placement === "above" ? "app-dropdown-panel-above" : "app-dropdown-panel-below";
+  const panelPresence = useAnimatedPresence(open && !nativeMode, 180);
 
   return (
     <div
@@ -178,8 +184,13 @@ export default function AppDropdown({
           {triggerLabel}
         </span>
       </button>
-      {open && !nativeMode && (
-        <div className={`app-dropdown-panel ${panelPlacementClass}`} role="listbox">
+      {panelPresence.mounted && !nativeMode && (
+        <div
+          className={`app-dropdown-panel ${panelPlacementClass}`}
+          data-state={panelPresence.phase}
+          role="listbox"
+        >
+          {headerTitle && <div className="app-dropdown-title">{headerTitle}</div>}
           {showSearch && (
             <div className="app-dropdown-header">
               <input
@@ -198,7 +209,7 @@ export default function AppDropdown({
               <div className="app-dropdown-empty">{emptyLabel ?? "—"}</div>
             ) : (
               filtered.map((item) => {
-                const rowClass = `app-dropdown-item${item.selected ? " selected" : ""}${item.action ? " action" : ""}${item.disabled ? " info" : ""}`;
+                const rowClass = `app-dropdown-item portal-lit${item.selected ? " selected" : ""}${item.action ? " action" : ""}${item.disabled ? " info" : ""}`;
                 if (item.disabled) {
                   return (
                     <div key={item.id} role="presentation" className={rowClass} title={item.label}>
@@ -235,6 +246,7 @@ export default function AppDropdown({
               })
             )}
           </div>
+          {footer && <div className="app-dropdown-footer">{footer}</div>}
         </div>
       )}
     </div>

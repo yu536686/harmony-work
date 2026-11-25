@@ -702,15 +702,16 @@
   text-align: center;
 }
 
-/* Upper tucked context tray (💻 此计算机 · 📁 选择项目) */
+/* Upper tucked context tray (💻 此计算机 · 📁 选择项目) — compact Codex height */
 [data-platform="windows"] .spatial-composer-tray {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin: 0 10px -12px;
-  padding: 8px 14px 18px;
-  border-radius: 18px 18px 0 0;
+  gap: 8px;
+  min-height: 28px;
+  margin: 0 12px -10px;
+  padding: 3px 12px 12px;
+  border-radius: 16px 16px 0 0;
   border: 1px solid var(--spatial-border-subtle);
   border-bottom: 0;
   background: var(--spatial-surface-tray);
@@ -720,7 +721,7 @@
 [data-platform="windows"] .spatial-composer-tray-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
 }
@@ -728,8 +729,9 @@
 [data-platform="windows"] .spatial-machine-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 5px;
+  height: 22px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--spatial-ink-1);
   white-space: nowrap;
@@ -737,13 +739,14 @@
 }
 
 [data-platform="windows"] .spatial-composer-tray .composer-selector.workspace-selector button {
-  height: 26px;
+  height: 22px;
+  min-height: 22px;
   padding: 0 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--spatial-ink-2);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -760,7 +763,7 @@
   border: 1px solid var(--spatial-border-default);
   background: var(--spatial-glass-strong);
   backdrop-filter: blur(22px);
-  padding: 14px 16px 10px;
+  padding: 10px 14px 10px;
   box-shadow: var(--spatial-shadow-composer);
   transition: border-color 200ms ease, box-shadow 220ms var(--spatial-ease-out);
 }
@@ -782,11 +785,20 @@
   font-family: var(--spatial-font-body);
   font-size: 14.5px;
   line-height: 1.65;
-  min-height: 52px;
+  min-height: 48px;
   color: var(--spatial-ink-1);
   background: transparent !important;
   border: 0 !important;
-  padding: 2px 2px 6px;
+  outline: none !important;
+  box-shadow: none !important;
+  padding: 8px 10px 6px 12px !important;
+}
+
+[data-platform="windows"] .spatial-composer-card .chat-input:focus,
+[data-platform="windows"] .spatial-composer-card .chat-input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
 }
 
 [data-platform="windows"] .spatial-composer-card .chat-input::placeholder {
@@ -994,15 +1006,8 @@
 
 [data-platform="windows"] .message {
   flex: 0 0 auto;
-  animation: spatial-msg-in 200ms var(--spatial-ease-out) both;
 }
 
-@keyframes spatial-msg-in {
-  from { opacity: 0; transform: translateY(5px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* Outer .message-user has ZERO background/border/padding so ONLY .message-content draws the single pill */
 [data-platform="windows"] .message-user {
   align-self: flex-end;
   max-width: min(78%, 620px);
@@ -1011,6 +1016,27 @@
   padding: 0 !important;
   box-shadow: none !important;
   border-radius: 0 !important;
+  animation: spatial-user-send-in 260ms var(--spatial-ease-spring) both;
+}
+
+@keyframes spatial-user-send-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+[data-platform="windows"] .message-assistant {
+  max-width: 100%;
+  width: 100%;
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  animation: spatial-assistant-reveal 300ms var(--spatial-ease-out) both;
+}
+
+@keyframes spatial-assistant-reveal {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 [data-platform="windows"] .message-user .message-role {
@@ -1125,85 +1151,159 @@
   box-shadow: 0 6px 18px rgba(118, 84, 232, 0.12);
 }
 
-/* ── 7. BUG FIX #2: Unclipped, Full-Height Execution Timeline HUD ───────── */
+/* ── 7. Full-Perimeter Fluid Light Execution Timeline & Rolling Step Ticker ─ */
+@property --spatial-fluid-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes spatial-fluid-orbit {
+  to { --spatial-fluid-angle: 360deg; }
+}
+
+@keyframes spatial-hud-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes spatial-ticker-roll-in {
+  from { opacity: 0; transform: translateY(12px); filter: blur(2px); }
+  to { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
 [data-platform="windows"] .execution-timeline {
-  /* CRITICAL: flex: 0 0 auto + overflow: visible prevents flexbox from squishing steps into a thin strip */
   flex: 0 0 auto !important;
   flex-shrink: 0 !important;
   height: auto !important;
   overflow: visible !important;
   width: 100%;
   max-width: 780px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--spatial-border-default);
-  background: var(--spatial-surface-2);
-  backdrop-filter: blur(12px);
-  box-shadow: var(--spatial-shadow-card);
+  padding: 1.5px;
+  border-radius: 16px;
+  border: 0;
+  background: var(--spatial-border-default);
   position: relative;
+  isolation: isolate;
+  animation: spatial-hud-enter 260ms var(--spatial-ease-spring) both;
+  transition: width 240ms var(--spatial-ease-spring), border-radius 240ms ease;
 }
 
-[data-platform="windows"] .execution-timeline.is-completed {
-  padding: 6px 12px;
-  border-radius: 12px;
-  width: fit-content;
-  max-width: 100%;
+/* Continuous 360° portal fluid-violet light ring wrapping all 4 edges while running */
+[data-platform="windows"] .execution-timeline.is-running,
+[data-platform="windows"] .execution-timeline.is-awaiting_approval {
+  background: conic-gradient(
+    from var(--spatial-fluid-angle),
+    rgba(118, 84, 232, 0.16) 0deg,
+    rgba(139, 92, 246, 0.95) 68deg,
+    rgba(192, 132, 252, 0.98) 118deg,
+    rgba(125, 211, 252, 0.85) 162deg,
+    rgba(118, 84, 232, 0.16) 225deg,
+    rgba(167, 139, 250, 0.72) 295deg,
+    rgba(118, 84, 232, 0.16) 360deg
+  );
+  animation:
+    spatial-hud-enter 260ms var(--spatial-ease-spring) both,
+    spatial-fluid-orbit 3.6s linear infinite;
+  box-shadow: 0 8px 28px rgba(124, 92, 255, 0.18), 0 0 18px rgba(167, 139, 250, 0.2);
 }
 
-[data-platform="windows"] .execution-timeline.is-completed:has(.execution-steps),
-[data-platform="windows"] .execution-timeline.is-completed:has(.execution-reasoning) {
-  width: 100%;
-  padding: 12px 14px;
-}
-
-/* Dedicated 2px fluid shimmer track so parent never needs overflow: hidden */
-[data-platform="windows"] .execution-hud-progress {
-  position: absolute;
-  top: 0;
-  left: 12px;
-  right: 12px;
-  height: 2px;
-  border-radius: 999px;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-[data-platform="windows"] .execution-hud-progress::after {
+[data-platform="windows"] .execution-timeline.is-running::after,
+[data-platform="windows"] .execution-timeline.is-awaiting_approval::after {
   content: "";
   position: absolute;
-  inset-block: 0;
-  left: -45%;
-  width: 50%;
-  background: linear-gradient(90deg, transparent, var(--spatial-violet), #c084fc, transparent);
-  animation: spatial-hud-sweep 1.8s var(--spatial-ease-out) infinite;
+  inset: -4px;
+  border-radius: 20px;
+  z-index: -1;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--spatial-fluid-angle),
+    transparent 0deg,
+    rgba(139, 92, 246, 0.34) 90deg,
+    rgba(192, 132, 252, 0.28) 140deg,
+    transparent 230deg,
+    rgba(124, 92, 255, 0.22) 300deg,
+    transparent 360deg
+  );
+  filter: blur(12px);
+  opacity: 0.75;
+  animation: spatial-fluid-orbit 3.6s linear infinite;
 }
 
-@keyframes spatial-hud-sweep {
-  0% { left: -50%; }
-  100% { left: 105%; }
+[data-platform="windows"] .execution-timeline-surface {
+  border-radius: 14.5px;
+  background: var(--spatial-glass-strong);
+  backdrop-filter: blur(18px);
+  padding: 8px 12px;
 }
 
-[data-platform="windows"] .execution-hud-bar {
+[data-platform="windows"] .execution-timeline.is-completed:not(.is-expanded) {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 999px;
+}
+
+[data-platform="windows"] .execution-timeline.is-completed:not(.is-expanded) .execution-timeline-surface {
+  border-radius: 999px;
+  padding: 5px 12px;
+}
+
+[data-platform="windows"] .execution-ticker-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--spatial-border-subtle);
+  min-height: 30px;
 }
 
-[data-platform="windows"] .execution-hud-status {
-  display: inline-flex;
+[data-platform="windows"] .execution-ticker-viewport {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px 0;
+}
+
+[data-platform="windows"] .execution-ticker-item {
+  display: flex;
   align-items: center;
+  gap: 9px;
+  min-width: 0;
+  animation: spatial-ticker-roll-in 260ms var(--spatial-ease-spring) both;
+}
+
+[data-platform="windows"] .execution-ticker-copy {
+  display: flex;
+  align-items: baseline;
   gap: 8px;
-  font-size: 12.5px;
+  min-width: 0;
+  flex: 1;
+}
+
+[data-platform="windows"] .execution-ticker-copy strong {
+  flex: 0 0 auto;
+  font-size: 13px;
   font-weight: 600;
   color: var(--spatial-ink-1);
 }
 
+[data-platform="windows"] .execution-ticker-copy span {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--spatial-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-platform="windows"] .execution-ticker-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 [data-platform="windows"] .execution-hud-counter {
-  padding: 2px 9px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: var(--spatial-violet-soft);
   border: 1px solid var(--spatial-border-subtle);
@@ -1214,11 +1314,46 @@
   font-variant-numeric: tabular-nums;
 }
 
-[data-platform="windows"] .execution-current {
-  padding: 2px 4px 8px;
-  font-size: 12.5px;
-  font-weight: 600;
+[data-platform="windows"] .execution-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--spatial-border-subtle);
+  background: var(--spatial-surface-1);
+  color: var(--spatial-ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+[data-platform="windows"] .execution-expand-btn:hover {
+  border-color: var(--spatial-border-strong);
+  background: var(--spatial-violet-soft);
   color: var(--spatial-violet);
+}
+
+[data-platform="windows"] .execution-expand-chevron {
+  transition: transform 220ms var(--spatial-ease-spring);
+}
+
+[data-platform="windows"] .execution-expand-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+[data-platform="windows"] .execution-drawer-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--spatial-border-subtle);
+  animation: spatial-drawer-open 240ms var(--spatial-ease-spring) both;
+}
+
+@keyframes spatial-drawer-open {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 [data-platform="windows"] .execution-steps {
@@ -1229,9 +1364,9 @@
 
 [data-platform="windows"] .execution-step-toggle,
 [data-platform="windows"] .execution-reasoning-toggle {
-  min-height: 32px;
+  min-height: 30px;
   border-radius: 9px;
-  padding: 6px 8px;
+  padding: 5px 8px;
   color: var(--spatial-ink-1);
 }
 
@@ -1245,6 +1380,418 @@
   border: 1px solid var(--spatial-border-subtle);
   background: var(--spatial-surface-1);
   font-family: var(--spatial-font-mono);
+}
+
+/* ── 7b. New Siri AI Style Fluid Violet Light Orb (replaces cursor-blink) ─ */
+[data-platform="windows"] .siri-fluid-orb-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  vertical-align: middle;
+  margin-top: 8px;
+  animation: spatial-hud-enter 220ms var(--spatial-ease-spring) both;
+}
+
+[data-platform="windows"] .siri-fluid-orb-wrap.is-sm {
+  margin-top: 6px;
+}
+
+[data-platform="windows"] .siri-fluid-orb {
+  position: relative;
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  isolation: isolate;
+}
+
+[data-platform="windows"] .siri-fluid-orb-wrap.is-md .siri-fluid-orb {
+  width: 26px;
+  height: 26px;
+}
+
+[data-platform="windows"] .siri-fluid-orb-halo {
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.42), rgba(192, 132, 252, 0.16) 55%, transparent 74%);
+  filter: blur(5px);
+  animation: siri-orb-breathe 2.2s ease-in-out infinite;
+}
+
+[data-platform="windows"] .siri-fluid-orb-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    #6d4aff,
+    #a855f7,
+    #38bdf8,
+    #c084fc,
+    #8b5cf6,
+    #6d4aff
+  );
+  animation: siri-orb-spin 2.4s linear infinite;
+  box-shadow: inset 0 0 6px rgba(255, 255, 255, 0.55);
+}
+
+[data-platform="windows"] .siri-fluid-orb-lobe {
+  position: absolute;
+  inset: 2px;
+  border-radius: 44% 56% 52% 48% / 48% 42% 58% 52%;
+  mix-blend-mode: screen;
+  filter: blur(1.5px);
+}
+
+[data-platform="windows"] .siri-fluid-orb-lobe.is-a {
+  background: radial-gradient(circle at 30% 30%, #e9d5ff, #7c3aed 65%, transparent);
+  animation: siri-orb-spin 3.2s linear infinite;
+}
+
+[data-platform="windows"] .siri-fluid-orb-lobe.is-b {
+  background: radial-gradient(circle at 70% 65%, #7dd3fc, #a855f7 68%, transparent);
+  animation: siri-orb-spin-rev 2.6s linear infinite;
+}
+
+[data-platform="windows"] .siri-fluid-orb-core {
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 32%, rgba(255, 255, 255, 0.92), rgba(196, 181, 253, 0.55) 55%, rgba(118, 84, 232, 0.35));
+  animation: siri-orb-breathe 1.8s ease-in-out infinite reverse;
+}
+
+[data-platform="windows"] .siri-fluid-orb-label {
+  font-size: 13px;
+  font-weight: 500;
+  background: linear-gradient(90deg, var(--spatial-violet), #a855f7, var(--spatial-ink-2));
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  animation: siri-label-shimmer 2.8s linear infinite;
+}
+
+@keyframes siri-orb-spin { to { transform: rotate(360deg); } }
+@keyframes siri-orb-spin-rev { to { transform: rotate(-360deg); } }
+@keyframes siri-orb-breathe {
+  0%, 100% { transform: scale(0.92); opacity: 0.78; }
+  50% { transform: scale(1.12); opacity: 1; }
+}
+@keyframes siri-label-shimmer {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+/* ── 7c. Spring Popup / Dropdown Enter & Exit + Disclosure Accordions ────── */
+[data-platform="windows"] .sidebar-disclosure {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 260ms var(--spatial-ease-spring),
+    opacity 200ms ease;
+}
+
+[data-platform="windows"] .sidebar-disclosure[data-expanded="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+[data-platform="windows"] .sidebar-disclosure-content {
+  overflow: hidden;
+  transform: translateY(-4px);
+  transition: transform 260ms var(--spatial-ease-spring);
+}
+
+[data-platform="windows"] .sidebar-disclosure[data-expanded="true"] > .sidebar-disclosure-content {
+  transform: translateY(0);
+}
+
+[data-platform="windows"] .sidebar-disclosure-chevron {
+  transition: transform 240ms var(--spatial-ease-spring);
+}
+
+[data-platform="windows"] .sidebar-disclosure-chevron[data-expanded="true"] {
+  transform: rotate(90deg);
+}
+
+/* Animated Popups: Avatar Menu, AppDropdown (Model/Workspace/Skill), ContextMenu */
+[data-platform="windows"] .app-dropdown-panel {
+  border-radius: 16px;
+  border: 1px solid var(--spatial-border-default);
+  background: var(--spatial-glass-strong);
+  backdrop-filter: blur(26px);
+  box-shadow: 0 20px 54px rgba(24, 18, 66, 0.22), inset 0 1px 0 var(--spatial-specular);
+  overflow: visible !important;
+  transition:
+    opacity 180ms var(--spatial-ease-out),
+    transform 220ms var(--spatial-ease-spring),
+    filter 180ms ease;
+}
+
+[data-platform="windows"] .app-dropdown-panel-above {
+  transform-origin: bottom center;
+}
+
+[data-platform="windows"] .app-dropdown-panel-below {
+  transform-origin: top center;
+}
+
+[data-platform="windows"] .app-dropdown-panel-above[data-state="entering"],
+[data-platform="windows"] .app-dropdown-panel-above[data-state="closing"] {
+  opacity: 0;
+  transform: translateY(10px) scale(0.94);
+  filter: blur(3px);
+  pointer-events: none;
+}
+
+[data-platform="windows"] .app-dropdown-panel-below[data-state="entering"],
+[data-platform="windows"] .app-dropdown-panel-below[data-state="closing"] {
+  opacity: 0;
+  transform: translateY(-10px) scale(0.94);
+  filter: blur(3px);
+  pointer-events: none;
+}
+
+[data-platform="windows"] .app-dropdown-panel[data-state="open"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  filter: blur(0);
+}
+
+[data-platform="windows"] .app-dropdown-title {
+  padding: 10px 14px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--spatial-ink-3);
+}
+
+[data-platform="windows"] .app-dropdown-item {
+  border-radius: 9px;
+  margin: 1px 4px;
+  width: calc(100% - 8px);
+}
+
+[data-platform="windows"] .app-dropdown-item.selected {
+  background: var(--spatial-violet-soft);
+  color: var(--spatial-violet);
+  font-weight: 600;
+}
+
+[data-platform="windows"] .user-menu {
+  transform-origin: bottom left;
+  transition:
+    opacity 180ms var(--spatial-ease-out),
+    transform 220ms var(--spatial-ease-spring),
+    filter 180ms ease;
+}
+
+[data-platform="windows"] .user-menu[data-state="entering"],
+[data-platform="windows"] .user-menu[data-state="closing"] {
+  opacity: 0;
+  transform: translateY(10px) scale(0.93);
+  filter: blur(3px);
+  pointer-events: none;
+}
+
+[data-platform="windows"] .user-menu[data-state="open"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  filter: blur(0);
+}
+
+[data-platform="windows"] .conversation-context-menu {
+  border-radius: 14px;
+  border: 1px solid var(--spatial-border-default);
+  background: var(--spatial-glass-strong);
+  backdrop-filter: blur(24px);
+  box-shadow: 0 18px 48px rgba(24, 18, 66, 0.22);
+  animation: spatial-popup-spring 200ms var(--spatial-ease-spring) both;
+}
+
+@keyframes spatial-popup-spring {
+  from { opacity: 0; transform: scale(0.92) translateY(4px); filter: blur(2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); filter: blur(0); }
+}
+
+/* ── 7d. Antigravity-Style Model Usage Footer & Floating Usage Popover ──── */
+[data-platform="windows"] .app-dropdown-footer {
+  border-top: 1px solid var(--spatial-border-subtle);
+  padding: 6px;
+}
+
+[data-platform="windows"] .model-usage-footer-wrap {
+  position: relative;
+}
+
+[data-platform="windows"] .model-usage-trigger {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--spatial-ink-1);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+[data-platform="windows"] .model-usage-trigger:hover,
+[data-platform="windows"] .model-usage-trigger.is-active {
+  background: var(--spatial-violet-soft);
+  color: var(--spatial-violet);
+}
+
+[data-platform="windows"] .model-usage-trigger-label {
+  flex: 1;
+  text-align: left;
+}
+
+[data-platform="windows"] .model-usage-trigger-pct {
+  font-size: 11px;
+  font-family: var(--spatial-font-mono);
+  color: var(--spatial-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-platform="windows"] .model-usage-popover {
+  position: absolute;
+  right: calc(100% + 10px);
+  bottom: -6px;
+  width: 276px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--spatial-border-default);
+  background: var(--spatial-glass-strong);
+  backdrop-filter: blur(26px);
+  box-shadow: 0 22px 56px rgba(20, 14, 58, 0.28), inset 0 1px 0 var(--spatial-specular);
+  z-index: 40;
+  transform-origin: bottom right;
+  transition:
+    opacity 170ms var(--spatial-ease-out),
+    transform 210ms var(--spatial-ease-spring),
+    filter 170ms ease;
+}
+
+[data-platform="windows"] .model-usage-popover[data-state="entering"],
+[data-platform="windows"] .model-usage-popover[data-state="closing"] {
+  opacity: 0;
+  transform: translateX(8px) scale(0.95);
+  filter: blur(3px);
+  pointer-events: none;
+}
+
+[data-platform="windows"] .model-usage-popover[data-state="open"] {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  filter: blur(0);
+}
+
+[data-platform="windows"] .model-usage-popover-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--spatial-ink-3);
+  margin-bottom: 10px;
+}
+
+[data-platform="windows"] .model-usage-section-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--spatial-ink-1);
+  margin-bottom: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-platform="windows"] .model-usage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+[data-platform="windows"] .model-usage-row + .model-usage-row {
+  border-top: 1px solid var(--spatial-border-subtle);
+}
+
+[data-platform="windows"] .model-usage-row-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--spatial-ink-2);
+}
+
+[data-platform="windows"] .model-usage-row-meta small {
+  font-size: 11px;
+  color: var(--spatial-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-platform="windows"] .model-usage-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: var(--spatial-font-mono);
+  color: var(--spatial-ink-1);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-platform="windows"] .model-usage-empty {
+  padding: 8px 0 10px;
+  font-size: 12px;
+  color: var(--spatial-ink-3);
+}
+
+[data-platform="windows"] .model-usage-open-panel {
+  margin-top: 10px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 9px;
+  border: 1px solid var(--spatial-border-subtle);
+  background: var(--spatial-surface-2);
+  color: var(--spatial-violet);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+[data-platform="windows"] .model-usage-open-panel:hover {
+  border-color: var(--spatial-border-strong);
+  background: var(--spatial-violet-soft);
+}
+
+/* Minimal About Page Polish */
+[data-platform="windows"] .about-page-minimal {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 44px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+[data-platform="windows"] .about-page-minimal .about-tagline-copy {
+  font-weight: 600;
+  color: var(--spatial-ink-1);
+  margin-bottom: 8px;
 }
 
 /* ── 8. Right-Hand Live Workbench Canvas ────────────────────────────────── */
@@ -1460,9 +2007,19 @@
 @media (prefers-reduced-motion: reduce) {
   [data-platform="windows"] .main-content::before,
   [data-platform="windows"] .spatial-pulse-dot,
-  [data-platform="windows"] .execution-hud-progress::after,
+  [data-platform="windows"] .execution-timeline,
+  [data-platform="windows"] .execution-timeline::after,
+  [data-platform="windows"] .execution-ticker-item,
+  [data-platform="windows"] .execution-drawer-body,
+  [data-platform="windows"] .siri-fluid-orb-halo,
+  [data-platform="windows"] .siri-fluid-orb-ring,
+  [data-platform="windows"] .siri-fluid-orb-lobe,
+  [data-platform="windows"] .siri-fluid-orb-core,
+  [data-platform="windows"] .siri-fluid-orb-label,
   [data-platform="windows"] .atelier-launchpad,
-  [data-platform="windows"] .message {
+  [data-platform="windows"] .message-user,
+  [data-platform="windows"] .message-assistant,
+  [data-platform="windows"] .conversation-context-menu {
     animation: none !important;
   }
 }

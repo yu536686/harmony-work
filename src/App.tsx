@@ -49,6 +49,7 @@ import { nativeUpdateStore } from "./updates/nativeUpdateStore";
 import Toaster from "./components/Toaster";
 import ConfirmDialog from "./components/ConfirmDialog";
 import { useMacNativeMenu } from "./components/ui/useMacNativeMenu";
+import { useAnimatedPresence } from "./hooks/useAnimatedPresence";
 import "./theme.css";
 import "./App.css";
 import "./macos.css";
@@ -390,6 +391,7 @@ function AppContent() {
   const [harmonyCutSessionId, setHarmonyCutSessionId] = useState<string | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const userMenuPresence = useAnimatedPresence(userMenuOpen, 180);
   const nativeUserMenu = useMacNativeMenu(userMenuRef, userMenuOpen, () => setUserMenuOpen(false));
   const [schoolSubTab, setSchoolSubTab] = useState<SchoolSubTab>("fish");
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
@@ -898,7 +900,6 @@ function AppContent() {
         <div className="sidebar-body">
         <button type="button" className="sidebar-search" title="搜索与命令" aria-label="搜索与命令" onClick={() => setSearchOpen(true)}><Search size={16} /><span>搜索</span></button>
         <nav className="sidebar-nav" aria-label="功能模块">
-          <div className="sidebar-section-label">工作</div>
           {WORKSPACE_NAVIGATION.work.map(renderNavigationItem)}
 
           <SidebarSection label="协作" icon={UsersRound} expanded={collaborationExpanded && !sidebarCollapsed}
@@ -918,8 +919,8 @@ function AppContent() {
         <div ref={setChatSidebarHost} className="sidebar-conversations" aria-label={t("chat.projects")} />
         </div>
         <div className="sidebar-footer user-footer">
-          {userMenuOpen && (
-            <div ref={userMenuRef} className="user-menu" data-native-menu-source={nativeUserMenu}>
+          {userMenuPresence.mounted && (
+            <div ref={userMenuRef} className="user-menu" data-state={userMenuPresence.phase} data-native-menu-source={nativeUserMenu}>
               <div className="user-menu-email">◎ {marketingUser?.email ?? "未登录"}</div>
               <button onClick={() => { setActiveTab("account"); setUserMenuOpen(false); }}>个人账户</button>
               <button onClick={() => { navigateTab("settings"); setUserMenuOpen(false); }}>{t("nav.settings")}</button>
