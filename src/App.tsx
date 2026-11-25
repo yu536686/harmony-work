@@ -933,8 +933,8 @@ function AppContent() {
               )}
             </div>
           )}
-          {IS_WINDOWS && <button className="nav-item mobile-bridge-nav" title={`连接手机 · ${mobilePeerState === "direct" ? "P2P 直连" : "服务器保障"}`} onClick={() => setMobileBridgeOpen(true)}><span className="nav-icon"><Smartphone size={17} strokeWidth={1.8} /></span><span className="nav-label">连接手机</span></button>}
-          <button className="user-card" onClick={() => setUserMenuOpen((value) => !value)}>
+          {IS_WINDOWS && <button className="nav-item portal-lit mobile-bridge-nav" title={`连接手机 · ${mobilePeerState === "direct" ? "P2P 直连" : "服务器保障"}`} onClick={() => setMobileBridgeOpen(true)}><span className="nav-icon"><Smartphone size={17} strokeWidth={1.8} /></span><span className="nav-label">连接手机</span></button>}
+          <button className="user-card portal-lit spatial-user-card" onClick={() => setUserMenuOpen((value) => !value)}>
             <span className="user-avatar">{userInitial}</span>
             <span className="user-card-text">
               <strong>{marketingUser?.name || "登录账号"}</strong>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export type PresencePhase = "entering" | "open" | "closing" | "closed";
+export type PresencePhase = "open" | "closing" | "closed";
 
 function shouldSkipExitAnimation(): boolean {
   if (typeof window === "undefined") return true;
@@ -9,10 +9,11 @@ function shouldSkipExitAnimation(): boolean {
 }
 
 /**
- * Keeps a popup or dropdown mounted briefly while closing so spring exit
- * transitions play cleanly on Windows without delaying unit tests or reduced-motion users.
+ * Keeps popups and dropdowns mounted during their exit keyframe animation.
+ * Entrance uses deterministic CSS @keyframes on mount so WebView2 / React 18
+ * batching never skips the opening transition.
  */
-export function useAnimatedPresence(open: boolean, exitMs = 175): {
+export function useAnimatedPresence(open: boolean, exitMs = 170): {
   mounted: boolean;
   phase: PresencePhase;
 } {
@@ -20,9 +21,8 @@ export function useAnimatedPresence(open: boolean, exitMs = 175): {
 
   useEffect(() => {
     if (open) {
-      setPhase("entering");
-      const frame = requestAnimationFrame(() => setPhase("open"));
-      return () => cancelAnimationFrame(frame);
+      setPhase("open");
+      return;
     }
 
     if (shouldSkipExitAnimation()) {
@@ -37,6 +37,6 @@ export function useAnimatedPresence(open: boolean, exitMs = 175): {
 
   return {
     mounted: open || phase === "closing",
-    phase: open ? (phase === "entering" ? "entering" : "open") : phase,
+    phase: open ? "open" : phase,
   };
 }

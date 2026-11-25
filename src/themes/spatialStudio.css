@@ -382,8 +382,21 @@
 [data-platform="windows"] .sidebar {
   background: var(--spatial-rail-bg);
   border-right: 0;
-  padding: 6px 10px 10px 12px;
+  padding: 4px 4px 10px 2px;
   box-shadow: none;
+}
+
+/* Generous padding on all sides so CTA pill & hover shadows never hug scrollbar or clip */
+[data-platform="windows"] .sidebar-body {
+  padding: 10px 16px 12px 12px;
+}
+
+[data-platform="windows"] .sidebar-is-collapsed .sidebar {
+  padding: 6px 6px 10px;
+}
+
+[data-platform="windows"] .sidebar-is-collapsed .sidebar-body {
+  padding: 8px 4px 10px;
 }
 
 /* Eliminate duplicate top-left brand header on Windows (logo lives solely in titlebar) */
@@ -393,8 +406,8 @@
 }
 
 [data-platform="windows"] .sidebar-nav {
-  gap: 1px;
-  padding: 2px 0 6px;
+  gap: 2px;
+  padding: 2px 0 8px;
 }
 
 [data-platform="windows"] .sidebar-section-label {
@@ -434,22 +447,34 @@
   box-shadow: none;
 }
 
-/* Fluid Violet Portal CTA for New Chat */
+/* Fluid Violet Portal CTA for New Chat — true pill containment, zero square clipping */
 [data-platform="windows"] .nav-item.spatial-new-chat-cta {
-  margin-bottom: 8px;
+  width: calc(100% - 4px);
+  margin: 2px 2px 10px;
   min-height: 36px;
-  border-radius: 12px;
+  padding: 7px 14px !important;
+  border-radius: 999px !important;
+  overflow: hidden !important;
   background: linear-gradient(135deg, #6d4aff 0%, #8b5cf6 52%, #a78bfa 100%);
   color: #ffffff !important;
   border: 1px solid rgba(255, 255, 255, 0.28) !important;
   font-weight: 600;
-  box-shadow: 0 8px 22px rgba(118, 84, 232, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  box-shadow: 0 4px 10px rgba(118, 84, 232, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  transition: transform 180ms var(--spatial-ease-spring), box-shadow 180ms ease, filter 180ms ease;
 }
 
 [data-platform="windows"] .nav-item.spatial-new-chat-cta:hover {
-  filter: brightness(1.06);
+  filter: brightness(1.05);
   transform: translateY(-1px);
-  box-shadow: 0 10px 28px rgba(118, 84, 232, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  box-shadow: 0 5px 12px rgba(118, 84, 232, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+[data-platform="windows"] .sidebar-is-collapsed .nav-item.spatial-new-chat-cta {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  margin: 2px auto 10px;
+  padding: 0 !important;
 }
 
 [data-platform="windows"] .nav-subitem {
@@ -498,28 +523,93 @@
   box-shadow: 0 0 8px var(--spatial-violet-glow);
 }
 
-/* Minimal Footer Account Pill */
+/* Minimal Footer Account Pill with Harmony Work Fluid Violet Hover Light */
 [data-platform="windows"] .sidebar-footer {
   border-top: 1px solid var(--spatial-border-subtle);
-  padding-top: 8px;
+  padding: 10px 10px 2px;
+}
+
+[data-platform="windows"] .sidebar-is-collapsed .sidebar-footer {
+  padding: 8px 4px 2px;
 }
 
 [data-platform="windows"] .user-card {
-  border-radius: 12px;
-  padding: 7px 9px;
+  position: relative;
+  border-radius: 13px;
+  padding: 8px 10px;
   background: transparent;
   border: 1px solid transparent;
+  overflow: hidden;
+  transition:
+    background 200ms ease,
+    border-color 220ms ease,
+    box-shadow 240ms var(--spatial-ease-out),
+    transform 200ms var(--spatial-ease-spring);
 }
 
-[data-platform="windows"] .user-card:hover {
-  background: var(--spatial-violet-soft);
-  border-color: var(--spatial-border-subtle);
+[data-platform="windows"] .user-card.spatial-user-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    125deg,
+    rgba(139, 92, 246, 0.65),
+    rgba(192, 132, 252, 0.42),
+    rgba(125, 211, 252, 0.48),
+    rgba(139, 92, 246, 0.65)
+  );
+  background-size: 220% 220%;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  transition: opacity 220ms ease;
+}
+
+[data-platform="windows"] .user-card.spatial-user-card.portal-lit::after {
+  background:
+    radial-gradient(ellipse 170px 92px at var(--portal-x, 30%) var(--portal-y, 50%), rgba(139, 92, 246, 0.24), transparent 72%),
+    radial-gradient(ellipse 120px 70px at calc(var(--portal-x, 30%) + 38px) var(--portal-y, 50%), rgba(192, 132, 252, 0.16), transparent 76%);
+}
+
+[data-platform="windows"] .user-card.spatial-user-card:hover {
+  background: color-mix(in srgb, var(--spatial-violet-soft) 90%, var(--spatial-glass-strong));
+  border-color: transparent;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(118, 84, 232, 0.16), inset 0 1px 0 var(--spatial-specular);
+}
+
+[data-platform="windows"] .user-card.spatial-user-card:hover::before {
+  opacity: 1;
+  animation: spatial-user-fluid-border 3.2s linear infinite;
+}
+
+@keyframes spatial-user-fluid-border {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
 }
 
 [data-platform="windows"] .user-avatar {
-  background: linear-gradient(135deg, #6d4aff, #a78bfa);
+  background: linear-gradient(135deg, #6d4aff, #8b5cf6 55%, #c084fc);
   color: #ffffff;
   box-shadow: 0 2px 10px rgba(118, 84, 232, 0.28);
+  transition: transform 220ms var(--spatial-ease-spring), box-shadow 220ms ease;
+}
+
+[data-platform="windows"] .user-card.spatial-user-card:hover .user-avatar {
+  transform: scale(1.06);
+  box-shadow:
+    0 0 0 2.5px rgba(167, 139, 250, 0.42),
+    0 4px 14px rgba(118, 84, 232, 0.44);
+}
+
+[data-platform="windows"] .user-card.spatial-user-card:hover .user-card-text strong {
+  color: var(--spatial-violet);
 }
 
 [data-platform="windows"] .user-menu {
@@ -670,14 +760,37 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── 5. Codex Desktop (图1) Two-Tier Stacked Composer ───────────────────── */
+/* ── 5. Codex Desktop (图1) Two-Tier Stacked Composer + Bottom Fade Scrim ─ */
+/* Smooth gradient mist hiding scrolled messages beneath & beside the floating composer */
+[data-platform="windows"] .chat-main:not(.is-draft)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 224px;
+  z-index: 6;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--bg-primary) 58%, transparent) 22%,
+    color-mix(in srgb, var(--bg-primary) 92%, transparent) 46%,
+    var(--bg-primary) 72%,
+    var(--bg-primary) 100%
+  );
+}
+
 [data-platform="windows"] .input-area {
   width: min(calc(100% - 40px), 760px);
-  padding: 0;
-  border: 0;
+  padding: 0 !important;
+  border: 0 !important;
   border-radius: 22px;
-  background: transparent;
-  box-shadow: none;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  gap: 0 !important;
   display: flex;
   flex-direction: column;
 }
@@ -685,7 +798,7 @@
 [data-platform="windows"] .chat-main.is-draft .input-area {
   bottom: 42%;
   width: min(calc(100% - 40px), 740px);
-  box-shadow: none;
+  box-shadow: none !important;
 }
 
 [data-platform="windows"] .chat-main.is-draft .chat-draft-greeting {
@@ -702,15 +815,14 @@
   text-align: center;
 }
 
-/* Upper tucked context tray (💻 此计算机 · 📁 选择项目) — compact Codex height */
+/* Upper tucked context tray (💻 此计算机 · 📁 选择项目) — exact 8px/8px vertical centering */
 [data-platform="windows"] .spatial-composer-tray {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 28px;
-  margin: 0 12px -10px;
-  padding: 3px 12px 12px;
+  margin: 0 18px -14px;
+  padding: 8px 14px 22px;
   border-radius: 16px 16px 0 0;
   border: 1px solid var(--spatial-border-subtle);
   border-bottom: 0;
@@ -721,7 +833,7 @@
 [data-platform="windows"] .spatial-composer-tray-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
   flex: 1;
 }
@@ -729,25 +841,38 @@
 [data-platform="windows"] .spatial-machine-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 22px;
+  gap: 6px;
+  height: 24px;
   font-size: 12px;
   font-weight: 500;
+  line-height: 1;
   color: var(--spatial-ink-1);
   white-space: nowrap;
   flex-shrink: 0;
 }
 
+[data-platform="windows"] .spatial-machine-badge > svg {
+  display: block;
+  flex-shrink: 0;
+}
+
 [data-platform="windows"] .spatial-composer-tray .composer-selector.workspace-selector button {
-  height: 22px;
-  min-height: 22px;
-  padding: 0 8px;
+  height: 24px;
+  min-height: 24px !important;
+  min-width: 0 !important;
+  padding: 0 8px !important;
   border: 0;
   border-radius: 7px;
-  background: transparent;
+  background-color: transparent;
+  background-image: none !important;
   color: var(--spatial-ink-2);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px;
 }
 
 [data-platform="windows"] .spatial-composer-tray .composer-selector.workspace-selector button:hover {
@@ -845,17 +970,47 @@
 
 [data-platform="windows"] .spatial-composer-card .composer-selector button {
   height: 30px;
-  padding: 0 10px;
+  min-height: 30px !important;
+  min-width: 0 !important;
+  padding: 0 10px !important;
   border-radius: 999px;
   border: 0;
-  background: transparent;
+  background-color: transparent;
+  background-image: none !important;
   color: var(--spatial-ink-2);
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px;
+}
+
+[data-platform="windows"] .spatial-composer-card .composer-selector .app-dropdown-trigger-icon,
+[data-platform="windows"] .spatial-composer-tray .composer-selector .app-dropdown-trigger-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  margin: 0;
+}
+
+[data-platform="windows"] .spatial-composer-card .composer-selector .app-dropdown-trigger-icon > svg,
+[data-platform="windows"] .spatial-composer-tray .composer-selector .app-dropdown-trigger-icon > svg {
+  display: block;
+}
+
+[data-platform="windows"] .spatial-composer-card .composer-selector .app-dropdown-trigger-label,
+[data-platform="windows"] .spatial-composer-tray .composer-selector .app-dropdown-trigger-label {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.2;
+  padding: 0;
 }
 
 [data-platform="windows"] .spatial-composer-card .composer-selector button:hover {
-  background: var(--spatial-violet-soft);
+  background-color: var(--spatial-violet-soft);
   color: var(--spatial-violet);
 }
 
@@ -1001,6 +1156,7 @@
 /* ── 6. BUG FIX #1: Clean Single-Layer Messages (Zero Nested Bubbles) ───── */
 [data-platform="windows"] .messages-area {
   padding-inline: max(28px, calc(50% - 400px));
+  padding-bottom: max(210px, calc(var(--composer-clearance, 160px) + 46px));
   gap: 22px;
 }
 
@@ -1064,6 +1220,7 @@
   border: 0 !important;
   padding: 0 !important;
   box-shadow: none !important;
+  overflow: visible !important;
 }
 
 [data-platform="windows"] .message-assistant .message-role {
@@ -1092,6 +1249,7 @@
   border-radius: 0 !important;
   padding: 2px 0 !important;
   box-shadow: none !important;
+  overflow: visible !important;
   font-size: 15px;
   line-height: 1.76;
   color: var(--spatial-ink-1);
@@ -1382,46 +1540,56 @@
   font-family: var(--spatial-font-mono);
 }
 
-/* ── 7b. New Siri AI Style Fluid Violet Light Orb (replaces cursor-blink) ─ */
+/* ── 7b. New Siri AI Style Fluid Violet Light Orb — zero square halo clip ─ */
 [data-platform="windows"] .siri-fluid-orb-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   vertical-align: middle;
-  margin-top: 8px;
+  margin-top: 6px;
+  padding: 2px;
+  overflow: visible !important;
   animation: spatial-hud-enter 220ms var(--spatial-ease-spring) both;
 }
 
 [data-platform="windows"] .siri-fluid-orb-wrap.is-sm {
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 [data-platform="windows"] .siri-fluid-orb {
   position: relative;
-  display: inline-block;
-  width: 22px;
-  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  isolation: isolate;
+  overflow: visible !important;
+  flex-shrink: 0;
 }
 
 [data-platform="windows"] .siri-fluid-orb-wrap.is-md .siri-fluid-orb {
-  width: 26px;
-  height: 26px;
+  width: 40px;
+  height: 40px;
 }
 
+/* Soft circular bloom strictly fading to 0% before container edge — never square-clipped */
 [data-platform="windows"] .siri-fluid-orb-halo {
   position: absolute;
-  inset: -5px;
+  inset: 0;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(139, 92, 246, 0.42), rgba(192, 132, 252, 0.16) 55%, transparent 74%);
-  filter: blur(5px);
+  background: radial-gradient(
+    circle,
+    rgba(139, 92, 246, 0.32) 0%,
+    rgba(192, 132, 252, 0.14) 38%,
+    rgba(139, 92, 246, 0) 66%
+  );
   animation: siri-orb-breathe 2.2s ease-in-out infinite;
 }
 
 [data-platform="windows"] .siri-fluid-orb-ring {
   position: absolute;
-  inset: 0;
+  inset: 7px;
   border-radius: 50%;
   background: conic-gradient(
     from 0deg,
@@ -1433,15 +1601,15 @@
     #6d4aff
   );
   animation: siri-orb-spin 2.4s linear infinite;
-  box-shadow: inset 0 0 6px rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 0 5px rgba(255, 255, 255, 0.62);
 }
 
 [data-platform="windows"] .siri-fluid-orb-lobe {
   position: absolute;
-  inset: 2px;
+  inset: 9px;
   border-radius: 44% 56% 52% 48% / 48% 42% 58% 52%;
   mix-blend-mode: screen;
-  filter: blur(1.5px);
+  filter: blur(1px);
 }
 
 [data-platform="windows"] .siri-fluid-orb-lobe.is-a {
@@ -1456,9 +1624,9 @@
 
 [data-platform="windows"] .siri-fluid-orb-core {
   position: absolute;
-  inset: 5px;
+  inset: 11px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 32%, rgba(255, 255, 255, 0.92), rgba(196, 181, 253, 0.55) 55%, rgba(118, 84, 232, 0.35));
+  background: radial-gradient(circle at 35% 32%, rgba(255, 255, 255, 0.94), rgba(196, 181, 253, 0.56) 55%, rgba(118, 84, 232, 0.25));
   animation: siri-orb-breathe 1.8s ease-in-out infinite reverse;
 }
 
@@ -1517,7 +1685,37 @@
   transform: rotate(90deg);
 }
 
-/* Animated Popups: Avatar Menu, AppDropdown (Model/Workspace/Skill), ContextMenu */
+/* Deterministic CSS @keyframes spring enter + exit for ALL popups & dropdowns */
+@keyframes spatial-pop-above-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.93); filter: blur(4px); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+
+@keyframes spatial-pop-above-out {
+  from { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+  to { opacity: 0; transform: translateY(10px) scale(0.94); filter: blur(3px); }
+}
+
+@keyframes spatial-pop-below-in {
+  from { opacity: 0; transform: translateY(-12px) scale(0.93); filter: blur(4px); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+
+@keyframes spatial-pop-below-out {
+  from { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+  to { opacity: 0; transform: translateY(-10px) scale(0.94); filter: blur(3px); }
+}
+
+@keyframes spatial-pop-side-in {
+  from { opacity: 0; transform: translateX(10px) scale(0.94); filter: blur(3px); }
+  to { opacity: 1; transform: translateX(0) scale(1); filter: blur(0); }
+}
+
+@keyframes spatial-pop-side-out {
+  from { opacity: 1; transform: translateX(0) scale(1); filter: blur(0); }
+  to { opacity: 0; transform: translateX(8px) scale(0.95); filter: blur(3px); }
+}
+
 [data-platform="windows"] .app-dropdown-panel {
   border-radius: 16px;
   border: 1px solid var(--spatial-border-default);
@@ -1525,40 +1723,27 @@
   backdrop-filter: blur(26px);
   box-shadow: 0 20px 54px rgba(24, 18, 66, 0.22), inset 0 1px 0 var(--spatial-specular);
   overflow: visible !important;
-  transition:
-    opacity 180ms var(--spatial-ease-out),
-    transform 220ms var(--spatial-ease-spring),
-    filter 180ms ease;
+  will-change: transform, opacity;
 }
 
 [data-platform="windows"] .app-dropdown-panel-above {
   transform-origin: bottom center;
+  animation: spatial-pop-above-in 230ms var(--spatial-ease-spring) both;
+}
+
+[data-platform="windows"] .app-dropdown-panel-above[data-state="closing"] {
+  animation: spatial-pop-above-out 165ms var(--spatial-ease-out) forwards;
+  pointer-events: none;
 }
 
 [data-platform="windows"] .app-dropdown-panel-below {
   transform-origin: top center;
+  animation: spatial-pop-below-in 230ms var(--spatial-ease-spring) both;
 }
 
-[data-platform="windows"] .app-dropdown-panel-above[data-state="entering"],
-[data-platform="windows"] .app-dropdown-panel-above[data-state="closing"] {
-  opacity: 0;
-  transform: translateY(10px) scale(0.94);
-  filter: blur(3px);
-  pointer-events: none;
-}
-
-[data-platform="windows"] .app-dropdown-panel-below[data-state="entering"],
 [data-platform="windows"] .app-dropdown-panel-below[data-state="closing"] {
-  opacity: 0;
-  transform: translateY(-10px) scale(0.94);
-  filter: blur(3px);
+  animation: spatial-pop-below-out 165ms var(--spatial-ease-out) forwards;
   pointer-events: none;
-}
-
-[data-platform="windows"] .app-dropdown-panel[data-state="open"] {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  filter: blur(0);
 }
 
 [data-platform="windows"] .app-dropdown-title {
@@ -1583,24 +1768,13 @@
 
 [data-platform="windows"] .user-menu {
   transform-origin: bottom left;
-  transition:
-    opacity 180ms var(--spatial-ease-out),
-    transform 220ms var(--spatial-ease-spring),
-    filter 180ms ease;
+  will-change: transform, opacity;
+  animation: spatial-pop-above-in 230ms var(--spatial-ease-spring) both !important;
 }
 
-[data-platform="windows"] .user-menu[data-state="entering"],
 [data-platform="windows"] .user-menu[data-state="closing"] {
-  opacity: 0;
-  transform: translateY(10px) scale(0.93);
-  filter: blur(3px);
+  animation: spatial-pop-above-out 165ms var(--spatial-ease-out) forwards !important;
   pointer-events: none;
-}
-
-[data-platform="windows"] .user-menu[data-state="open"] {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  filter: blur(0);
 }
 
 [data-platform="windows"] .conversation-context-menu {
@@ -1675,24 +1849,13 @@
   box-shadow: 0 22px 56px rgba(20, 14, 58, 0.28), inset 0 1px 0 var(--spatial-specular);
   z-index: 40;
   transform-origin: bottom right;
-  transition:
-    opacity 170ms var(--spatial-ease-out),
-    transform 210ms var(--spatial-ease-spring),
-    filter 170ms ease;
+  will-change: transform, opacity;
+  animation: spatial-pop-side-in 210ms var(--spatial-ease-spring) both;
 }
 
-[data-platform="windows"] .model-usage-popover[data-state="entering"],
 [data-platform="windows"] .model-usage-popover[data-state="closing"] {
-  opacity: 0;
-  transform: translateX(8px) scale(0.95);
-  filter: blur(3px);
+  animation: spatial-pop-side-out 155ms var(--spatial-ease-out) forwards;
   pointer-events: none;
-}
-
-[data-platform="windows"] .model-usage-popover[data-state="open"] {
-  opacity: 1;
-  transform: translateX(0) scale(1);
-  filter: blur(0);
 }
 
 [data-platform="windows"] .model-usage-popover-title {
@@ -2019,6 +2182,10 @@
   [data-platform="windows"] .atelier-launchpad,
   [data-platform="windows"] .message-user,
   [data-platform="windows"] .message-assistant,
+  [data-platform="windows"] .app-dropdown-panel,
+  [data-platform="windows"] .user-menu,
+  [data-platform="windows"] .model-usage-popover,
+  [data-platform="windows"] .user-card.spatial-user-card::before,
   [data-platform="windows"] .conversation-context-menu {
     animation: none !important;
   }

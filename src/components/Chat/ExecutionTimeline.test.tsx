@@ -160,4 +160,15 @@ describe("ExecutionTimeline", () => {
 
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("简单对话已完成且无工具步骤或计划时不残留执行中转圈条", () => {
+    const { container } = render(
+      <ExecutionTimeline
+        model={model({ state: "completed", plan: [], steps: [], reasoning: [] })}
+        onToggleStep={vi.fn()}
+      />,
+    );
+
+    expect(container).toBeEmptyDOMElement();
+  });
 });

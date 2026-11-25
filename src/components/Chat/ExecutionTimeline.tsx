@@ -178,12 +178,16 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
   if (!hasContent) return null;
 
   const completed = model.state === "completed";
+  const hasDetails = Boolean(reasoningText) || model.plan.length > 0 || model.steps.length > 0;
+
+  // Simple replies without tools/plan/reasoning must disappear once completed instead of showing a lingering spinner.
+  if (completed && !hasDetails) return null;
+
   const activeStep = model.steps.find((step) => step.state === "awaiting_approval")
     ?? model.steps.find((step) => step.state === "running")
     ?? model.steps.find((step) => step.state === "failed")
     ?? model.steps[model.steps.length - 1];
   const activePlan = model.plan.find((item) => item.status === "in_progress");
-  const hasDetails = Boolean(reasoningText) || model.plan.length > 0 || model.steps.length > 0;
   const completedStepsCount = model.steps.filter((step) => step.state === "completed").length;
 
   const tickerKey = activeStep
@@ -195,11 +199,13 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
         : `state:${model.state}`;
   const tickerState: StepState = activeStep
     ? activeStep.state
-    : model.state === "failed"
-      ? "failed"
-      : model.state === "cancelled"
-        ? "cancelled"
-        : "running";
+    : model.state === "completed"
+      ? "completed"
+      : model.state === "failed"
+        ? "failed"
+        : model.state === "cancelled"
+          ? "cancelled"
+          : "running";
   const tickerTitle = activeStep
     ? toolDisplayName(activeStep.name)
     : reasoningStreaming
