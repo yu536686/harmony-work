@@ -43,6 +43,7 @@ import { messageImageSrc, safeMessageUrl } from "../../utils/messageImage";
 import remarkGfm from "remark-gfm";
 import InteractiveCard from "./InteractiveCard";
 import ExecutionTimeline from "./ExecutionTimeline";
+import AtelierLaunchpad, { mergeStarterPrompt } from "./AtelierLaunchpad";
 import ConversationContextMenu, { type ConversationMenuAction } from "./ConversationContextMenu";
 import { artifactFileActions, canUseFileMenu, type OpenArtifactMenu } from "./artifactFileMenu";
 import WorkbenchPanel, { type WorkbenchBrowserTarget } from "./WorkbenchPanel";
@@ -2910,6 +2911,30 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     </div>
   );
 
+  const liveCanvasRevealRef = useRef<{ sessionId: string | null; running: boolean; count: number }>({
+    sessionId: null,
+    running: false,
+    count: 0,
+  });
+
+  useEffect(() => {
+    const prev = liveCanvasRevealRef.current;
+    const currentCount = activeArtifacts.length;
+    if (
+      displaySessionId &&
+      prev.sessionId === displaySessionId &&
+      prev.running &&
+      !running &&
+      currentCount > prev.count &&
+      workbenchScope &&
+      typeof window !== "undefined" &&
+      window.innerWidth >= 1180
+    ) {
+      setWorkbenchOpenBySession((current) => ({ ...current, [workbenchScope]: true }));
+    }
+    liveCanvasRevealRef.current = { sessionId: displaySessionId ?? null, running, count: currentCount };
+  }, [displaySessionId, running, activeArtifacts.length, workbenchScope]);
+
   const sessionRail = sidebarHost
     ? createPortal(
         <GlobalSessionRail
@@ -2976,20 +3001,31 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
             <span>{kindLabel(sessionFilter)}</span>
             {displaySession && <strong>{displaySession.title?.replace(/^Piscis CLI/, "小亨 CLI") ?? t("chat.defaultTitle")}</strong>}
           </div>
-          {workbenchScope && (
-            <button
-              type="button"
-              className={`chat-workbench-toggle${workbenchOpen ? " active" : ""}`}
-              onClick={() => setWorkbenchOpenBySession((current) => ({
-                ...current,
-                [workbenchScope]: !workbenchOpen,
-              }))}
-              aria-label={workbenchOpen ? t("chat.workbenchClose") : t("chat.workbenchOpen")}
-              title={workbenchOpen ? t("chat.workbenchClose") : t("chat.workbenchOpen")}
-            >
-              <PanelRightOpen size={17} strokeWidth={1.8} />
-            </button>
-          )}
+          <div className="atelier-topbar-meta">
+            {!isDraft && displayedWorkspace && (
+              <span className="atelier-workspace-pill" title={displayedWorkspace}>
+                <FolderOpen size={12} strokeWidth={1.8} aria-hidden="true" />
+                <span>{displayedWorkspace.split(/[\\/]/).filter(Boolean).pop() || displayedWorkspace}</span>
+              </span>
+            )}
+            {workbenchScope && (
+              <button
+                type="button"
+                className={`chat-workbench-toggle${workbenchOpen ? " active" : ""}`}
+                onClick={() => setWorkbenchOpenBySession((current) => ({
+                  ...current,
+                  [workbenchScope]: !workbenchOpen,
+                }))}
+                aria-label={workbenchOpen ? t("chat.workbenchClose") : t("chat.workbenchOpen")}
+                title={workbenchOpen ? t("chat.workbenchClose") : t("chat.workbenchOpen")}
+              >
+                <PanelRightOpen size={16} strokeWidth={1.8} />
+                {activeArtifacts.length > 0 && (
+                  <span className="atelier-canvas-badge">{activeArtifacts.length}</span>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         {isDragging && !isImSession && (
@@ -3210,9 +3246,14 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
               onDragLeave={handleComposerDragLeave}
               onDrop={(event) => { void handleComposerDrop(event); }}
             >
-              {isDraft && <h1 className="chat-draft-greeting">{displayName?.trim()
-                ? t("chat.draftTitleNamed", { name: displayName.trim() })
-                : t("chat.draftTitle")}</h1>}
+              {isDraft && (
+                <div className="atelier-draft-header">
+                  <span className="atelier-draft-eyebrow">HARMONY ATELIER · 2.0</span>
+                  <h1 className="chat-draft-greeting">{displayName?.trim()
+                    ? t("chat.draftTitleNamed", { name: displayName.trim() })
+                    : t("chat.draftTitle")}</h1>
+                </div>
+              )}
               {reviewChanges.length > 0 && (
                 <div className="review-bar">
                   <div className="review-head">
@@ -3427,6 +3468,15 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                   </PortalButton></>
                 )}
               </div>
+              {isDraft && (
+                <AtelierLaunchpad
+                  disabled={running}
+                  onSelectPrompt={(prompt) => {
+                    setInput((current) => mergeStarterPrompt(current, prompt));
+                    requestAnimationFrame(() => textareaRef.current?.focus());
+                  }}
+                />
+              )}
             </div>}
           </>
         ) : sessionFilter === "cli" ? (

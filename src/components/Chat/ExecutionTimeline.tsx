@@ -179,9 +179,23 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
   const activeStep = model.steps.find((step) => step.state === "awaiting_approval")
     ?? model.steps.find((step) => step.state === "running");
   const hasDetails = Boolean(reasoningText) || model.plan.length > 0 || model.steps.length > 0;
+  const completedStepsCount = model.steps.filter((step) => step.state === "completed").length;
 
   return (
     <section className={`execution-timeline is-${model.state}`} aria-label={t("chat.executionTitle")}>
+      {!completed && (model.steps.length > 0 || model.plan.length > 0) && (
+        <div className="execution-hud-bar">
+          <span className="execution-hud-status">
+            <StatusIcon state={activeStep?.state ?? (model.state === "failed" ? "failed" : model.state === "cancelled" ? "cancelled" : "running")} />
+            <span>{activeStep ? toolDisplayName(activeStep.name) : t("chat.executionTitle")}</span>
+          </span>
+          {model.steps.length > 0 && (
+            <span className="execution-hud-counter" aria-label={`步骤进度 ${completedStepsCount}/${model.steps.length}`}>
+              {completedStepsCount} / {model.steps.length}
+            </span>
+          )}
+        </div>
+      )}
       {completed && hasDetails && (
         <button
           type="button"
