@@ -864,11 +864,17 @@ impl CodexRuntimeState {
             }
             active.insert(workbuddy_session_id.to_string(), cancellation.clone());
         }
-        let capture = RuntimeTurnCapture::begin(
-            &options.workspace_root.display().to_string(),
-            workbuddy_session_id,
-        )
-        .await;
+        let capture = if workbuddy_session_id.starts_with("sched_") {
+            None
+        } else {
+            Some(
+                RuntimeTurnCapture::begin(
+                    &options.workspace_root.display().to_string(),
+                    workbuddy_session_id,
+                )
+                .await,
+            )
+        };
         let invocation = uuid::Uuid::new_v4().to_string();
         let result = async {
             if options.thread_id.is_none() {
@@ -959,24 +965,15 @@ impl CodexRuntimeState {
             Ok(result)
         }
         .await;
-        if matches!(&result, Err(CodexRuntimeStateError::Exec(error)) if !error.writers_stopped()) {
-            capture
-                .mark_unavailable("headless transport ended without confirmed writer termination")
-                .await;
-            self.pending_captures.lock().await.insert(
-                capture.key.clone(),
-                PendingTurnCapture {
-                    _update_permit: _update_permit.clone(),
-                    capture: capture.clone(),
-                    thread_id: None,
-                    turn_id: None,
-                    terminal_ids: HashSet::new(),
-                    writers_may_run: true,
-                    process_id: None,
-                },
-            );
-        } else if let Err(error) = capture.close_after_stop().await {
-            tracing::warn!(%error, workbuddy_session_id, "Background task completed but file review is unavailable");
+        if let Some(capture) = capture {
+            if matches!(&result, Err(CodexRuntimeStateError::Exec(error)) if !error.writers_stopped()) {
+                capture
+                    .mark_unavailable("headless transport ended without confirmed writer termination")
+                    .await;
+                capture.abandon().await;
+            } else if let Err(error) = capture.close_after_stop().await {
+                tracing::warn!(%error, workbuddy_session_id, "Background task completed but file review is unavailable");
+            }
         }
         self.active_execs.lock().await.remove(workbuddy_session_id);
         result
@@ -3238,6 +3235,9 @@ pub async fn codex_chat_send(
     );
     developer_instructions.push_str(
         "\n交互确认规范：仅当需求存在重大分歧、有多种差异明显的方案需要用户拍板，或缺少无法自行推断的关键信息时，调用 WorkBuddy MCP 的 ask_user 工具向用户弹出选项/补充卡片；常规明确任务请直接完成，不要无故打断。",
+    );
+    developer_instructions.push_str(
+        "\n任务规划规范：对于需要 3 个及以上工具步骤的复杂任务，先使用 update_plan 输出 3-6 条简洁明了的中文阶段计划（每条 8-20 字，说明该阶段目标），并在推进时及时更新各阶段状态（in_progress / completed）；简单单步问答或单次查询无需输出计划。",
     );
     let _ = persona_koi_id;
     let _ = clear_plan;

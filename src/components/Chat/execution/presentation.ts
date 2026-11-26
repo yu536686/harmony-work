@@ -1,15 +1,13 @@
 /**
- * 执行步骤的展示投影：工具名、一行摘要、结果预览与敏感信息脱敏。
+ * 执行步骤的展示投影：工具名、中文意图摘要、一行摘要、结果预览与敏感信息脱敏。
  *
  * 全部为纯函数，不读取全局状态。后端事件适配层已经做过一次脱敏，
- * 这里再执行一次，保证任何进入 UI 或预览的文本都不携带凭据（规格 §2.3）。
+ * 这里再做一次前端兜底，确保历史回放或外部事件不会泄漏密钥。
  */
 import type { ExecutionStep } from "./types";
 
-/** 步骤一行摘要的最大长度 */
-export const MAX_STEP_SUMMARY_CHARS = 120;
-/** 步骤结果预览的最大长度 */
-export const MAX_RESULT_PREVIEW_CHARS = 600;
+export const MAX_RESULT_PREVIEW_CHARS = 4000;
+export const MAX_STEP_SUMMARY_CHARS = 96;
 
 const TOOL_DISPLAY_NAMES: Record<string, string> = {
   shell: "执行命令",
@@ -17,15 +15,23 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   browser: "操作浏览器",
   web_search: "搜索网页",
   harmony_web_search: "联网检索",
-  web_fetch: "读取网页",
+  web_fetch: "获取网页",
   file_read: "读取文件",
   file_write: "写入文件",
   screen_capture: "截取屏幕",
   harmony_cut: "剪辑媒体",
   office: "生成办公文档",
+  document_artifact: "生成文档",
+  spreadsheet_artifact: "生成表格",
+  presentation_artifact: "生成演示文稿",
   artifact_render: "生成成果",
   plan_todo: "更新计划",
-  call_fish: "委派子任务",
+  update_plan: "更新任务规划",
+  memory_search: "检索长期记忆",
+  memory_append: "记录长期记忆",
+  memory_update: "更新长期记忆",
+  memory_delete: "删除长期记忆",
+  ask_user: "等待你的确认",
   chat_ui: "交互卡片",
 };
 
@@ -129,4 +135,193 @@ export function describeStep(step: ExecutionStep): string {
     default:
       return "待处理";
   }
+}
+
+function extractRawCommand(input: unknown): string {
+  if (typeof input === "string") return input;
+  if (!input || typeof input !== "object") return "";
+  const record = input as Record<string, unknown>;
+  for (const key of ["command", "cmd", "script", "path", "query", "url"]) {
+    if (typeof record[key] === "string") return record[key] as string;
+  }
+  const nested = record["arguments"];
+  if (nested && typeof nested === "object") {
+    const nestedRec = nested as Record<string, unknown>;
+    for (const key of ["query", "path", "file_path", "title", "url"]) {
+      if (typeof nestedRec[key] === "string") return nestedRec[key] as string;
+    }
+  }
+  return "";
+}
+
+const FILE_NAME_PATTERN =
+  /([^\\/"'\s<>|*?]+\.(?:xlsx|xls|csv|docx|doc|pdf|pptx|ppt|zip|7z|rar|tar|gz|json|md|txt|png|jpg|jpeg|webp|mp4|py|ts|tsx|rs|html))/i;
+
+function extractFileHint(text: string): string | undefined {
+  const match = text.match(FILE_NAME_PATTERN);
+  if (!match?.[1]) return undefined;
+  const candidate = match[1].trim();
+  if (!candidate || /^powershell\.exe$/i.test(candidate) || /^cmd\.exe$/i.test(candidate)) {
+    return undefined;
+  }
+  return truncatePreview(candidate, 42);
+}
+
+function isNoisyOutputSummary(summary: string): boolean {
+  const s = summary.trim();
+  if (!s) return true;
+  if (
+    /^Traceback\s*\(/i.test(s) ||
+    /^File\s+"/i.test(s) ||
+    /powershell\.exe/i.test(s) ||
+    /CategoryInfo|FullyQualifiedErrorId|RemoteException/i.test(s) ||
+    /^FullName\s+Lengt/i.test(s) ||
+    /^={3,}/.test(s) ||
+    /^len=\d+/i.test(s) ||
+    /^python\s*:/i.test(s) ||
+    /^7z:/i.test(s) ||
+    /使用"\d+"个参数调用/.test(s) ||
+    /^-NoProfile|-Command|\$ErrorActionPreference/i.test(s)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function inferShellAction(command: string, summary: string, result: string): { action: string; hint?: string } {
+  const cmd = command.trim();
+  const combined = `${cmd}\n${summary}`;
+  const fileHint = extractFileHint(cmd) ?? extractFileHint(summary) ?? extractFileHint(result);
+
+  if (/\bpip\s+install\b|npm\s+install|pnpm\s+add|winget\s+install/i.test(cmd)) {
+    return { action: "安装依赖组件" };
+  }
+  const isPureEnvProbe =
+    /python\s+--version|where\.exe|Get-Command|__version__/i.test(cmd) ||
+    (/python\s+-c\s+["']import\s+/i.test(cmd) && !fileHint && !/open\(|load_workbook|read_|PdfReader|Document\(/i.test(cmd));
+  if (isPureEnvProbe) {
+    return { action: "检查运行环境" };
+  }
+  if (/Expand-Archive|ExtractToFile|unzip\b|\b7z\b|\btar\s+-/i.test(combined)) {
+    return { action: "解压归档文件", hint: fileHint };
+  }
+  if (/\bSAVED=|\.save\(|\bto_excel\b|\bOut-File\b|\bSet-Content\b|\b(?:Document|Workbook|Presentation)\(/.test(cmd)) {
+    return { action: "生成交付文件", hint: fileHint };
+  }
+  if (/openpyxl|pandas|Excel\.Application|\.xlsx\b|\.xls\b|\.csv\b/i.test(combined)) {
+    return { action: "读取表格数据", hint: fileHint };
+  }
+  if (/pypdf|pdfplumber|pymupdf|\bfitz\b|\.pdf\b/i.test(combined)) {
+    return { action: "解析 PDF 文档", hint: fileHint };
+  }
+  if (/python-docx|import\s+docx|Word\.Application|\.docx\b|\.doc\b/i.test(combined)) {
+    return { action: "读取 Word 文档", hint: fileHint };
+  }
+  if (/python-pptx|\.pptx\b|\.ppt\b/i.test(combined)) {
+    return { action: "读取演示文稿", hint: fileHint };
+  }
+  if (/Get-ChildItem|\bdir\b|\bls\b|\bfind\b|os\.walk|os\.listdir/i.test(cmd)) {
+    return { action: "查看目录文件" };
+  }
+  if (/Get-Content|Select-String|\bcat\b|\brg\b|\bgrep\b|\bhead\b|\btail\b/i.test(cmd)) {
+    return { action: "检索文件内容", hint: fileHint };
+  }
+  if (/Invoke-WebRequest|Invoke-RestMethod|\bcurl\b|requests\.get|urllib/i.test(cmd)) {
+    return { action: "获取网络数据" };
+  }
+  if (/\b(npm|pnpm|yarn|vitest|pytest|cargo|tsc)\b/i.test(cmd)) {
+    const shortCmd = truncatePreview(cmd.replace(/\s+/g, " "), 48);
+    return { action: "运行构建与校验", hint: shortCmd };
+  }
+  if (/\bgit\s+/i.test(cmd)) {
+    return { action: "检查代码仓库" };
+  }
+  if (/Copy-Item|Move-Item|Remove-Item|New-Item|\bmkdir\b|\bmv\b|\bcp\b/i.test(cmd)) {
+    return { action: "整理工作区文件", hint: fileHint };
+  }
+  if (/\bpython(?:3)?\b/i.test(cmd)) {
+    return { action: "运行脚本分析", hint: fileHint };
+  }
+  return {
+    action: "执行命令",
+    hint: fileHint ?? (!isNoisyOutputSummary(summary) ? summary : undefined),
+  };
+}
+
+export interface HumanStepPresentation {
+  /** 简洁中文动词短语（不含“正在”），如「读取表格数据」「查看目录文件」。 */
+  action: string;
+  /** 实时展示文案：执行中自动带「正在……」，其余状态为简洁中文动作。 */
+  headline: string;
+  /** 可选短提示（如文件名、搜索关键词、简短结果），已过滤报错堆栈与 PowerShell 噪音。 */
+  detail: string;
+}
+
+/** 把工具步骤投影为简洁易懂的中文意图与短提示，避免满屏「执行命令 + 堆栈噪音」。 */
+export function formatHumanStep(step: ExecutionStep): HumanStepPresentation {
+  const rawCommand = extractRawCommand(step.input);
+  const rawSummary = step.summary ?? "";
+  const rawResult = step.result ?? "";
+
+  let action = toolDisplayName(step.name);
+  let detail = "";
+
+  if (step.name === "shell" || step.name === "powershell") {
+    const inferred = inferShellAction(rawCommand, rawSummary, rawResult);
+    action = inferred.action;
+    if (inferred.hint && !isNoisyOutputSummary(inferred.hint)) {
+      detail = inferred.hint;
+    } else if (step.state === "running" && rawSummary && !isNoisyOutputSummary(rawSummary)) {
+      detail = truncatePreview(rawSummary, 52);
+    }
+  } else if (step.name === "file_read" || step.name === "file_write") {
+    const fileHint = extractFileHint(rawCommand);
+    detail =
+      !isNoisyOutputSummary(rawSummary)
+        ? rawSummary
+        : fileHint ?? (rawCommand ? truncatePreview(rawCommand, 52) : "");
+  } else if (step.name === "web_search" || step.name === "harmony_web_search") {
+    action = "联网检索信息";
+    detail = !isNoisyOutputSummary(rawSummary) ? rawSummary : truncatePreview(rawCommand, 52);
+  } else if (step.name === "web_fetch") {
+    action = "读取网页内容";
+    detail = !isNoisyOutputSummary(rawSummary) ? rawSummary : truncatePreview(rawCommand, 52);
+  } else if (step.name === "memory_search") {
+    action = "检索长期记忆";
+    detail = !isNoisyOutputSummary(rawSummary) ? rawSummary : "";
+  } else if (step.name === "memory_append" || step.name === "memory_update" || step.name === "memory_delete") {
+    action = "更新长期记忆";
+    detail = "";
+  } else if (step.name === "ask_user") {
+    action = "等待你的确认";
+    detail = "";
+  } else {
+    detail = !isNoisyOutputSummary(rawSummary) ? rawSummary : "";
+  }
+
+  let headline: string;
+  switch (step.state) {
+    case "running":
+      headline = action.startsWith("正在") ? action : `正在${action}`;
+      break;
+    case "awaiting_approval":
+      headline = `等待确认：${action}`;
+      break;
+    case "failed":
+      headline = action;
+      if (!detail) detail = "执行未成功，点击查看详情";
+      break;
+    case "cancelled":
+      headline = `${action}（已取消）`;
+      break;
+    case "pending":
+      headline = `待处理：${action}`;
+      break;
+    case "completed":
+    default:
+      headline = action;
+      break;
+  }
+
+  return { action, headline, detail };
 }

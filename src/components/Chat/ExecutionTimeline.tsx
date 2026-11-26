@@ -4,15 +4,15 @@ import {
   BrainCircuit,
   ChevronDown,
   ChevronRight,
+  Circle,
   CircleCheck,
-  CircleDashed,
   CircleStop,
   CircleX,
   LoaderCircle,
   ShieldAlert,
 } from "lucide-react";
 import { isTurnTerminal } from "./execution/reducer";
-import { describeStep, toolDisplayName } from "./execution/presentation";
+import { formatHumanStep } from "./execution/presentation";
 import type {
   ExecutionPlanItem,
   ExecutionStep,
@@ -47,8 +47,8 @@ function stateLabel(state: StepState): string {
 function StatusIcon({ state }: { state: StepState }) {
   const label = stateLabel(state);
   const props = {
-    size: 16,
-    strokeWidth: 1.9,
+    size: 15,
+    strokeWidth: 2,
     "aria-label": label,
     role: "img",
   } as const;
@@ -66,8 +66,22 @@ function StatusIcon({ state }: { state: StepState }) {
       return <CircleStop {...props} className="execution-status-icon is-cancelled" />;
     case "pending":
     default:
-      return <CircleDashed {...props} className="execution-status-icon is-pending" />;
+      return <Circle {...props} strokeWidth={1.6} className="execution-status-icon is-pending" />;
   }
+}
+
+function PlanStatusIcon({ status }: { status: ExecutionPlanItem["status"] }) {
+  if (status === "in_progress") {
+    return (
+      <span className="execution-plan-dotgrid" role="img" aria-label="执行中">
+        <i />
+        <i />
+        <i />
+        <i />
+      </span>
+    );
+  }
+  return <StatusIcon state={planState(status)} />;
 }
 
 function planState(status: ExecutionPlanItem["status"]): StepState {
@@ -105,8 +119,7 @@ function ToolStepRow({
   step: ExecutionStep;
   onToggle: () => void;
 }) {
-  const displayName = toolDisplayName(step.name);
-  const detail = describeStep(step);
+  const human = formatHumanStep(step);
   const input = formatInput(step.input);
 
   return (
@@ -116,17 +129,17 @@ function ToolStepRow({
         className="execution-step-toggle"
         onClick={onToggle}
         aria-expanded={step.expanded}
-        aria-label={`${displayName}：${detail}`}
+        aria-label={human.detail ? `${human.headline}：${human.detail}` : human.headline}
       >
         <StatusIcon state={step.state} />
         <span className="execution-step-copy">
-          <strong>{displayName}</strong>
-          {detail && <span>{detail}</span>}
+          <strong>{human.headline}</strong>
+          {human.detail && <span>{human.detail}</span>}
         </span>
         {step.expanded ? (
-          <ChevronDown size={15} aria-hidden="true" />
+          <ChevronDown size={14} aria-hidden="true" />
         ) : (
-          <ChevronRight size={15} aria-hidden="true" />
+          <ChevronRight size={14} aria-hidden="true" />
         )}
       </button>
       {step.expanded && (
@@ -162,33 +175,37 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
     .filter((text) => text.trim())
     .join("\n");
   const reasoningStreaming = model.reasoning.some((segment) => segment.streaming);
+  const hasPlan = model.plan.length > 0;
   const hasContent =
     model.state !== "idle" ||
     Boolean(reasoningText) ||
-    model.plan.length > 0 ||
+    hasPlan ||
     model.steps.length > 0;
 
   useEffect(() => {
     setReasoningOpen(!isTurnTerminal(model.state));
-    // Collapse step list by default while running (single-step rolling ticker) and when completed.
-    // Auto-expand when failed or awaiting approval so issues/prompts stay immediately visible.
-    setDetailsOpen(model.state === "failed" || model.state === "awaiting_approval");
+    // 默认收起细粒度步骤列表（即便有中间步骤失败也不自动爆开刷屏），仅在等待用户批准时自动展开
+    setDetailsOpen(model.state === "awaiting_approval");
   }, [model.turnId, model.state]);
 
   if (!hasContent) return null;
 
   const completed = model.state === "completed";
-  const hasDetails = Boolean(reasoningText) || model.plan.length > 0 || model.steps.length > 0;
+  const hasDetails = Boolean(reasoningText) || hasPlan || model.steps.length > 0;
 
-  // Simple replies without tools/plan/reasoning must disappear once completed instead of showing a lingering spinner.
+  // 简单对话（无工具/规划/思考）完成后直接隐藏，不残留转圈或占位条
   if (completed && !hasDetails) return null;
 
-  const activeStep = model.steps.find((step) => step.state === "awaiting_approval")
-    ?? model.steps.find((step) => step.state === "running")
-    ?? model.steps.find((step) => step.state === "failed")
-    ?? model.steps[model.steps.length - 1];
+  const activeStep =
+    model.steps.find((step) => step.state === "awaiting_approval") ??
+    model.steps.find((step) => step.state === "running") ??
+    model.steps[model.steps.length - 1];
   const activePlan = model.plan.find((item) => item.status === "in_progress");
   const completedStepsCount = model.steps.filter((step) => step.state === "completed").length;
+  const failedStepsCount = model.steps.filter((step) => step.state === "failed").length;
+  const completedPlanCount = model.plan.filter((item) => item.status === "completed").length;
+
+  const activeHuman = activeStep ? formatHumanStep(activeStep) : null;
 
   const tickerKey = activeStep
     ? `${activeStep.id}:${activeStep.state}`
@@ -197,36 +214,72 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
       : reasoningStreaming
         ? "reasoning:streaming"
         : `state:${model.state}`;
-  const tickerState: StepState = activeStep
-    ? activeStep.state
-    : model.state === "completed"
+
+  const tickerState: StepState =
+    model.state === "completed"
       ? "completed"
       : model.state === "failed"
         ? "failed"
         : model.state === "cancelled"
           ? "cancelled"
-          : "running";
-  const tickerTitle = activeStep
-    ? toolDisplayName(activeStep.name)
+          : activeStep
+            ? activeStep.state
+            : "running";
+
+  const tickerTitle = activeHuman
+    ? activeHuman.headline
     : reasoningStreaming
       ? t("chat.executionThinking")
       : activePlan
-        ? "正在推进计划"
-        : t("chat.executionTitle");
-  const tickerDetail = activeStep
-    ? describeStep(activeStep)
-    : activePlan
+        ? `正在${activePlan.content.replace(/^正在/, "")}`
+        : model.state === "failed"
+          ? "执行遇到问题"
+          : model.state === "cancelled"
+            ? "已取消执行"
+            : "正在思考处理中";
+
+  const tickerDetail = activeHuman
+    ? activeHuman.detail
+    : activePlan && !hasPlan
       ? activePlan.content
-      : reasoningText
+      : reasoningText && !activeStep
         ? reasoningText.split(/\r?\n/).find((line) => line.trim()) ?? ""
         : "";
 
+  // 复杂多步骤任务在执行中直接展示清晰中文任务规划卡片（参考卡片 + 下方当前单步操作条）
+  const showInlinePlanCard = hasPlan && !completed;
+  const hasExpandableSubDetails =
+    Boolean(reasoningText) || model.steps.length > 0 || (hasPlan && completed);
+
+  const completedLabel =
+    model.steps.length > 0
+      ? t("chat.executionCompletedCount", { count: model.steps.length })
+      : hasPlan
+        ? `已完成 ${completedPlanCount}/${model.plan.length} 项任务规划`
+        : t("chat.executionCompleted");
+
   return (
     <section
-      className={`execution-timeline is-${model.state}${detailsOpen ? " is-expanded" : ""}`}
+      className={`execution-timeline is-${model.state}${detailsOpen ? " is-expanded" : ""}${showInlinePlanCard ? " has-plan-card" : ""}`}
       aria-label={t("chat.executionTitle")}
     >
-      <div className="execution-timeline-surface">
+      {showInlinePlanCard && (
+        <div className="execution-plan-card">
+          <ol className="execution-plan-card-list" aria-label={t("chat.executionPlan")}>
+            {model.plan.map((item) => {
+              const state = planState(item.status);
+              return (
+                <li key={item.id} className={`execution-plan-card-item is-${state}`}>
+                  <PlanStatusIcon status={item.status} />
+                  <span>{item.content}</span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+
+      <div className={`execution-timeline-surface${showInlinePlanCard ? " is-under-plan" : ""}`}>
         {completed && hasDetails ? (
           <button
             type="button"
@@ -234,14 +287,13 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
             aria-expanded={detailsOpen}
             onClick={() => setDetailsOpen((open) => !open)}
           >
-            <CircleCheck size={16} className="execution-status-icon is-completed" aria-hidden="true" />
-            <span>
-              {model.steps.length > 0
-                ? t("chat.executionCompletedCount", { count: model.steps.length })
-                : t("chat.executionCompleted")}
-            </span>
+            <CircleCheck size={15} className="execution-status-icon is-completed" aria-hidden="true" />
+            <span>{completedLabel}</span>
+            {failedStepsCount > 0 && (
+              <span className="execution-inline-warn-pill">{failedStepsCount} 步异常</span>
+            )}
             <ChevronDown
-              size={15}
+              size={14}
               className={`execution-expand-chevron${detailsOpen ? " is-open" : ""}`}
               aria-hidden="true"
             />
@@ -252,7 +304,7 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
               <div key={tickerKey} className="execution-ticker-item">
                 {reasoningStreaming && !activeStep ? (
                   <BrainCircuit
-                    size={16}
+                    size={15}
                     strokeWidth={1.9}
                     className="execution-status-icon is-running"
                     role="img"
@@ -269,11 +321,14 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
             </div>
             <div className="execution-ticker-actions">
               {model.steps.length > 0 && (
-                <span className="execution-hud-counter" aria-label={`步骤进度 ${completedStepsCount}/${model.steps.length}`}>
+                <span
+                  className="execution-hud-counter"
+                  aria-label={`步骤进度 ${completedStepsCount}/${model.steps.length}`}
+                >
                   {completedStepsCount}/{model.steps.length}
                 </span>
               )}
-              {hasDetails && (
+              {hasExpandableSubDetails && (
                 <button
                   type="button"
                   className="execution-expand-btn"
@@ -282,10 +337,10 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
                   title={detailsOpen ? "收起执行步骤" : "展开全部执行步骤"}
                   onClick={() => setDetailsOpen((open) => !open)}
                 >
-                  <span>{detailsOpen ? "收起" : "展开"}</span>
-                  <ChevronDown
+                  <span>{detailsOpen ? "收起" : "详情"}</span>
+                  <ChevronRight
                     size={14}
-                    className={`execution-expand-chevron${detailsOpen ? " is-open" : ""}`}
+                    className={`execution-expand-chevron is-right${detailsOpen ? " is-open" : ""}`}
                     aria-hidden="true"
                   />
                 </button>
@@ -306,7 +361,7 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
                   aria-label={t("chat.executionReasoning")}
                 >
                   <BrainCircuit
-                    size={16}
+                    size={15}
                     strokeWidth={1.8}
                     className={reasoningStreaming ? "is-running" : ""}
                     role="img"
@@ -314,16 +369,16 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
                   />
                   <span>{reasoningStreaming ? t("chat.executionThinking") : t("chat.executionReasoning")}</span>
                   {reasoningOpen ? (
-                    <ChevronDown size={15} aria-hidden="true" />
+                    <ChevronDown size={14} aria-hidden="true" />
                   ) : (
-                    <ChevronRight size={15} aria-hidden="true" />
+                    <ChevronRight size={14} aria-hidden="true" />
                   )}
                 </button>
                 {reasoningOpen && <p className="execution-reasoning-text">{reasoningText}</p>}
               </div>
             )}
 
-            {model.plan.length > 0 && (
+            {hasPlan && completed && (
               <ol className="execution-plan" aria-label={t("chat.executionPlan")}>
                 {model.plan.map((item) => {
                   const state = planState(item.status);

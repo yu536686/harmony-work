@@ -391,6 +391,37 @@ function readProjectDirectories(): string[] {
   }
 }
 
+const STEER_PREFIX_RE = /^\[插话引导\]\s*/;
+
+function isSteerMessageContent(content: string): boolean {
+  return STEER_PREFIX_RE.test(content.trimStart());
+}
+
+function stripSteerPrefix(content: string): string {
+  return content.trimStart().replace(STEER_PREFIX_RE, "");
+}
+
+function buildSteerMessageGrouping(messages: Array<{ id: string; role: string; content: string }>) {
+  const hiddenSteerIds = new Set<string>();
+  const attachedSteersByMsgId = new Map<string, string[]>();
+  let lastPrimaryUserId: string | null = null;
+  for (const msg of messages) {
+    if (msg.role === "user") {
+      if (isSteerMessageContent(msg.content) && lastPrimaryUserId) {
+        const list = attachedSteersByMsgId.get(lastPrimaryUserId) ?? [];
+        list.push(stripSteerPrefix(msg.content));
+        attachedSteersByMsgId.set(lastPrimaryUserId, list);
+        hiddenSteerIds.add(msg.id);
+      } else {
+        lastPrimaryUserId = msg.id;
+      }
+    } else {
+      lastPrimaryUserId = null;
+    }
+  }
+  return { hiddenSteerIds, attachedSteersByMsgId };
+}
+
 export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarCollapsed = false, onFocusChat, newChatRequest = 0 }: ChatProps = {}) {
   const { t } = useTranslation();
   const dispatch = useDispatch();
@@ -2993,9 +3024,23 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                   {loadingMoreHistory ? t("common.loading") : t("chat.loadMoreHistory")}
                 </button>
               )}
-              {activeMessages.map((msg, messageIndex) => {
+              {(() => {
+                const { hiddenSteerIds, attachedSteersByMsgId } = buildSteerMessageGrouping(activeMessages);
+                return activeMessages.map((msg, messageIndex) => {
                 const timelineBefore =
                   messageIndex === executionTimelineInsertIndex ? executionTimelineNode : null;
+                if (hiddenSteerIds.has(msg.id)) {
+                  return timelineBefore ? <Fragment key={msg.id}>{timelineBefore}</Fragment> : null;
+                }
+                const attachedSteers = msg.role === "user" ? (attachedSteersByMsgId.get(msg.id) ?? []) : [];
+                const displayContent =
+                  msg.role === "user" && isSteerMessageContent(msg.content)
+                    ? stripSteerPrefix(msg.content)
+                    : msg.content;
+                const copyContent =
+                  attachedSteers.length > 0
+                    ? [displayContent, ...attachedSteers.map((line) => `「${line}」`)].join("\n")
+                    : displayContent;
                 const persistedAnnotations = parsePersistedAnnotations(msg.context_json);
                 // Render historical chat_ui tool calls as interactive cards
                 if (chatUiToolCallIds.has(msg.id)) {
@@ -3029,12 +3074,21 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                 return (
                   <Fragment key={msg.id}>
                     {timelineBefore}
-                    <div className={`message message-${msg.role}`} onContextMenu={(event) => showConversationMenu(event, msg.content)}>
+                    <div className={`message message-${msg.role}`} onContextMenu={(event) => showConversationMenu(event, copyContent)}>
                       <div className="message-role">
                         {msg.role === "user" ? t("chat.you") : t("chat.piscis")}
                       </div>
                       <div className="message-content">
-                        <MessageContent content={msg.content} onOpenHarmonyCut={(projectId) => onNavigateTab?.("harmony-cut", { projectId, sessionId: displaySessionId })} onOpenArtifact={openArtifactInWorkbench} onOpenBrowser={openBrowserInWorkbench} />
+                        <MessageContent content={displayContent} onOpenHarmonyCut={(projectId) => onNavigateTab?.("harmony-cut", { projectId, sessionId: displaySessionId })} onOpenArtifact={openArtifactInWorkbench} onOpenBrowser={openBrowserInWorkbench} />
+                        {attachedSteers.length > 0 && (
+                          <div className="user-steer-submessages">
+                            {attachedSteers.map((steerLine, idx) => (
+                              <div key={idx} className="user-steer-subline">
+                                「{steerLine}」
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {msg.role === "user" && <MessageAttachments context={msg.context_json} onOpen={openArtifactInWorkbench} />}
                         {msg.role === "assistant" && !running && messageIndex === activeMessages.length - 1 && (
                           <ArtifactQuickLinks
@@ -3063,7 +3117,8 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                         onOpenAttachment={attachmentId => invoke("mobile_attachment_open", { attachmentId })} />)}
                   </Fragment>
                 );
-              })}
+              });
+              })()}
 
               {mobileTaskCards.filter(card => !card.initiatingMessageId ||
                 !activeMessages.some(message => message.id === card.initiatingMessageId))

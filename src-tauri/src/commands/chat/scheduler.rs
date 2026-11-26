@@ -12,6 +12,40 @@ const MEMORY_CONSOLIDATION_MARKER: &str = "[template:memory_consolidation]";
 const MEMORY_CONSOLIDATION_DEFAULT_CRON: &str = "0 4 * * *";
 const CONSOLIDATION_MAX_AGE_DAYS: i64 = 30;
 
+fn running_task_registry() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static RUNNING: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    RUNNING.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+struct RunningTaskGuard(String);
+
+impl RunningTaskGuard {
+    fn try_acquire(task_id: &str) -> Option<Self> {
+        let mut guard = running_task_registry().lock().ok()?;
+        if guard.insert(task_id.to_string()) {
+            Some(Self(task_id.to_string()))
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for RunningTaskGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = running_task_registry().lock() {
+            guard.remove(&self.0);
+        }
+    }
+}
+
+fn is_task_running(task_id: &str) -> bool {
+    running_task_registry()
+        .lock()
+        .map(|guard| guard.contains(task_id))
+        .unwrap_or(false)
+}
+
 fn recent_for_consolidation(updated_at: DateTime<Utc>) -> bool {
     let age = Utc::now().signed_duration_since(updated_at);
     age >= Duration::zero() && age <= Duration::days(CONSOLIDATION_MAX_AGE_DAYS)
@@ -221,6 +255,11 @@ fn resolve_memory_consolidation_prompt(task_prompt: &str, db: &Database) -> Stri
     if !is_memory_consolidation_prompt(task_prompt) {
         return task_prompt.to_string();
     }
+    if task_prompt.contains("## Session Consolidation Snapshot")
+        || task_prompt.contains("## Consolidation Snapshot")
+    {
+        return task_prompt.to_string();
+    }
     format!(
         "{}\n\n{}",
         build_memory_consolidation_snapshot(db),
@@ -307,6 +346,13 @@ pub async fn trigger_consolidation_for_session(
         return Err("session_id is required".into());
     }
     let task = ensure_memory_consolidation_task_inner(state, None).await?;
+    if is_task_running(&task.id) {
+        info!(
+            "Memory consolidation task {} is already running; skipping post-turn trigger for {}",
+            task.id, session_id
+        );
+        return Ok(task.id);
+    }
 
     // Build the session-scoped snapshot and append it to the prompt
     // so the agent focuses on this session's residual information.
@@ -587,6 +633,11 @@ pub async fn run_task_now(state: State<'_, AppState>, task_id: String) -> Result
             .ok_or_else(|| format!("Task {} not found", task_id))?
     };
 
+    if is_task_running(&task.id) {
+        info!("Scheduled task {} is already running; ignoring duplicate manual trigger", task.id);
+        return Ok(format!("Task '{}' is already running", task.name));
+    }
+
     // Execute the task asynchronously
     let app_h = state.app_handle.clone();
     let task_id_clone = task.id.clone();
@@ -658,6 +709,13 @@ pub async fn execute_task(
     task_prompt: String,
     db: Arc<Mutex<Database>>,
 ) {
+    let Some(_running_guard) = RunningTaskGuard::try_acquire(&task_id) else {
+        info!(
+            "Scheduled task {} is already running; skipping overlapping execution",
+            task_id
+        );
+        return;
+    };
     info!("Executing scheduled task with codex exec: {}", task_id);
     let task_name = {
         let db = db.lock().await;

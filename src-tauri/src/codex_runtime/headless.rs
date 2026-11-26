@@ -284,7 +284,9 @@ pub async fn run_codex_exec_observed(
         }
     }
     // Retain parsed usage even on read errors or inherited pipes that never close.
-    match tokio::time::timeout(std::time::Duration::from_secs(5), &mut stdout_task).await {
+    // On Windows, child MCP processes spawned by codex.exe may inherit stdout/stderr pipe
+    // handles and keep them open briefly after codex.exe has already exited with status 0.
+    match tokio::time::timeout(std::time::Duration::from_secs(2), &mut stdout_task).await {
         Ok(Ok(Ok(()))) => {}
         Ok(Ok(Err(error))) => {
             if cause.is_none() {
@@ -297,16 +299,53 @@ pub async fn run_codex_exec_observed(
             }
         }
         Err(_) => {
-            stdout_task.abort();
-            cause = Some(CodexExecError::Io(std::io::Error::other(
-                "exec output did not close",
-            )));
-            writers_stopped = false;
+            // Reap any lingering descendant processes holding inherited pipe handles.
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                crate::codex_runtime::process::terminate_process_tree(&mut child, pid),
+            )
+            .await;
+            match tokio::time::timeout(
+                std::time::Duration::from_millis(1500),
+                &mut stdout_task,
+            )
+            .await
+            {
+                Ok(Ok(Ok(()))) => {}
+                Ok(Ok(Err(error))) => {
+                    if cause.is_none() && !writers_stopped {
+                        cause = Some(CodexExecError::Io(error));
+                    }
+                }
+                Ok(Err(error)) => {
+                    if cause.is_none() && !writers_stopped {
+                        cause = Some(CodexExecError::Io(std::io::Error::other(
+                            error.to_string(),
+                        )));
+                    }
+                }
+                Err(_) => {
+                    stdout_task.abort();
+                    if writers_stopped && cause.is_none() {
+                        tracing::warn!(
+                            pid,
+                            "codex exec exited cleanly but stdout pipe stayed open; proceeding with collected output"
+                        );
+                    } else {
+                        if cause.is_none() {
+                            cause = Some(CodexExecError::Io(std::io::Error::other(
+                                "exec output did not close",
+                            )));
+                        }
+                        writers_stopped = false;
+                    }
+                }
+            }
         }
     }
     let mut stderr_task = stderr_task;
     let stderr =
-        match tokio::time::timeout(std::time::Duration::from_secs(5), &mut stderr_task).await {
+        match tokio::time::timeout(std::time::Duration::from_secs(2), &mut stderr_task).await {
             Ok(Ok(Ok(stderr))) => stderr,
             _ => {
                 stderr_task.abort();

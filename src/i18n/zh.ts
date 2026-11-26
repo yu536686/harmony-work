@@ -909,7 +909,7 @@ model = "default"`,
   // 记忆
   memory: {
     title: "记忆",
-    addMemory: "+ 添加记忆",
+    addMemory: "添加记忆",
     clearAll: "清空全部",
     noMemories: "暂无记忆",
     noMemoriesDesc: "小亨会自动从对话中提取记忆，也可以手动添加。",

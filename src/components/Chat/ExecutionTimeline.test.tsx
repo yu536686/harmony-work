@@ -111,20 +111,31 @@ describe("ExecutionTimeline", () => {
     expect(screen.queryByText("不应显示的隐藏推理")).not.toBeInTheDocument();
   });
 
-  it("成功时收起工具步骤，但可查看；失败自动展开显示失败步骤", async () => {
+  it("成功与失败均默认收起细粒度步骤详情，按需展开查看", async () => {
     const options = { onToggleStep: vi.fn() };
-    const steps = model().steps.map((step) => ({ ...step, state: "completed" as const }));
+    const steps = model().steps.map((step) => ({ ...step, state: "completed" as const, expanded: false }));
     const { rerender } = render(<ExecutionTimeline {...options} model={model({ state: "completed", steps, plan: [] })} />);
     expect(screen.queryByRole("button", { name: /读取文件/ })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "已完成 2 个步骤" }));
+    await userEvent.click(screen.getByRole("button", { name: /已完成 2 个步骤/ }));
     expect(screen.getByRole("button", { name: /读取文件/ })).toBeVisible();
 
     rerender(<ExecutionTimeline {...options} model={model({
       state: "failed",
-      steps: [{ ...steps[0], state: "failed", expanded: true, isError: true, result: "文件不存在" }],
+      steps: [{ ...steps[0], state: "failed", expanded: false, isError: true, result: "文件不存在" }],
       plan: [],
     })} />);
-    expect(screen.getByText("文件不存在")).toBeVisible();
+    // 默认收起，不自动刷屏展示失败详情
+    expect(screen.queryByText("文件不存在")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "展开全部执行步骤" }));
+    expect(screen.getByRole("button", { name: /读取文件/ })).toBeVisible();
+    expect(screen.queryByText("文件不存在")).not.toBeInTheDocument();
+  });
+
+  it("多步骤任务在执行中直接展示中文任务规划卡片，细化步骤按需展开", () => {
+    render(<ExecutionTimeline model={model()} onToggleStep={vi.fn()} />);
+    expect(screen.getByText("读取并整理素材")).toBeVisible();
+    expect(screen.getByText("生成并验证")).toBeVisible();
+    expect(screen.getByText("正在运行构建与校验")).toBeVisible();
   });
 
   it("流式思考在无工具步骤时于滚动条显示正在思考，展开后展示思考全文", async () => {

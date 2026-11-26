@@ -108,15 +108,19 @@ export default function Memory({ embedded = false, hidePageHeader = false }: Mem
         const status = event.payload?.status;
         if (status === "running") {
           setConsolidating(true);
+          setError(null);
         } else {
           setConsolidating(false);
           void loadMemories();
           void loadDreamStatus();
           if (status === "success") {
+            setError(null);
             setNotice("记忆整理已完成，已刷新最新记忆列表。");
           } else if (status === "no_change") {
+            setError(null);
             setNotice(t("memory.dreamNoChange"));
           } else if (status === "failed") {
+            setNotice(null);
             setError(event.payload?.error ? `记忆整理失败：${event.payload.error}` : "记忆整理失败");
           }
         }
@@ -305,7 +309,7 @@ export default function Memory({ embedded = false, hidePageHeader = false }: Mem
               className="btn-header btn-header-primary"
               onClick={() => setShowAdd(!showAdd)}
             >
-              + {t("memory.addMemory")}
+              {t("memory.addMemory")}
             </button>
           </div>
         </div>
@@ -325,7 +329,7 @@ export default function Memory({ embedded = false, hidePageHeader = false }: Mem
             className="btn-header btn-header-primary"
             onClick={() => setShowAdd(!showAdd)}
           >
-            + {t("memory.addMemory")}
+            {t("memory.addMemory")}
           </button>
         </div>
       )}

@@ -910,7 +910,7 @@ model = "default"`,
   // Memory
   memory: {
     title: "Memory",
-    addMemory: "+ Add Memory",
+    addMemory: "Add Memory",
     clearAll: "Clear All",
     noMemories: "No memories yet",
     noMemoriesDesc: "Xiaoheng will automatically extract memories from your conversations, or you can add them manually.",
