@@ -27,21 +27,90 @@ use uuid::Uuid;
 use super::logging::{init_logging, install_crash_reporter};
 use super::markers::{extract_send_marker, guess_mime_from_path};
 
-fn build_im_session_title(msg: &gateway::InboundMessage) -> String {
-    let label = if msg.is_group {
-        msg.group_name
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-            .or(msg.sender_name.as_deref())
-            .unwrap_or(&msg.sender)
+fn sanitize_im_key(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .take(48)
+        .collect();
+    if cleaned.is_empty() { "default".to_string() } else { cleaned }
+}
+
+fn strip_leading_group_mention(content: &str) -> String {
+    let trimmed = content.trim();
+    if !trimmed.starts_with('@') {
+        return trimmed.to_string();
+    }
+    let rest = trimmed
+        .split_once(|c: char| c.is_whitespace() || c == ' ')
+        .map(|(_, after)| after.trim())
+        .unwrap_or("");
+    if rest.is_empty() {
+        trimmed.to_string()
     } else {
-        msg.sender_name.as_deref().unwrap_or(&msg.sender)
-    };
+        rest.to_string()
+    }
+}
+
+/// Parse OpenClaw-style /new (or /reset / 新对话) command.
+/// Returns Some(None) for a bare reset, or Some(Some(followup)) for "/new <question>".
+fn parse_im_new_command(raw: &str) -> Option<Option<String>> {
+    let cleaned = strip_leading_group_mention(raw);
+    let lower = cleaned.to_lowercase();
+    for prefix in ["/new", "/reset", "新对话"] {
+        if lower == prefix {
+            return Some(None);
+        }
+        if let Some(rest) = cleaned.strip_prefix(prefix) {
+            if rest.starts_with(char::is_whitespace) {
+                let tail = rest.trim();
+                return Some(if tail.is_empty() { None } else { Some(tail.to_string()) });
+            }
+        }
+        if prefix.is_ascii() && lower.starts_with(prefix) {
+            let rest = &cleaned[prefix.len()..];
+            if rest.starts_with(char::is_whitespace) {
+                let tail = rest.trim();
+                return Some(if tail.is_empty() { None } else { Some(tail.to_string()) });
+            }
+        }
+    }
+    None
+}
+
+fn is_im_status_command(raw: &str) -> bool {
+    let cleaned = strip_leading_group_mention(raw);
+    cleaned.eq_ignore_ascii_case("/status")
+}
+
+fn build_im_session_title(msg: &gateway::InboundMessage, is_canonical_channel_dm: bool) -> String {
+    if is_canonical_channel_dm {
+        return match msg.channel.as_str() {
+            "wechat" => "微信".to_string(),
+            "wecom" => "企业微信".to_string(),
+            other => format!("IM · {other}"),
+        };
+    }
+    if msg.is_group {
+        let group_label = msg
+            .group_name
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                let raw = msg.effective_conversation_key();
+                let short = raw.strip_prefix("group:").unwrap_or(&raw);
+                let tail: String = short.chars().take(12).collect();
+                format!("企微群 · {tail}")
+            });
+        return group_label;
+    }
+    let label = msg.sender_name.as_deref().unwrap_or(&msg.sender);
     format!("{} · {}", msg.channel, label)
 }
 
-fn build_new_im_session_id(msg: &gateway::InboundMessage) -> String {
-    format!("im_{}_{}", msg.channel, Uuid::new_v4())
+fn group_worker_thread_key(session_id: &str, sender: &str) -> String {
+    format!("{session_id}__u_{}", sanitize_im_key(sender))
 }
 
 #[cfg(debug_assertions)]
@@ -58,12 +127,25 @@ async fn interrupt_codex_background(app: &tauri::AppHandle, session_id: &str) ->
 
 async fn resolve_or_create_im_binding(
     db: &Arc<tokio::sync::Mutex<store::Database>>,
+    settings: &Arc<tokio::sync::Mutex<store::Settings>>,
     msg: &gateway::InboundMessage,
 ) -> Result<store::db::ImSessionBinding, String> {
     let source = format!("im_{}", msg.channel);
-    let title = build_im_session_title(msg);
-    let binding_key = msg.binding_key();
+    let wecom_owner = {
+        let s = settings.lock().await;
+        s.wecom_owner_user_id.trim().to_string()
+    };
+    let is_canonical_channel_dm = !msg.is_group
+        && (msg.channel == "wechat"
+            || (msg.channel == "wecom" && (wecom_owner.is_empty() || msg.sender == wecom_owner)));
+
     let external_conversation_key = msg.effective_conversation_key();
+    let binding_key = if is_canonical_channel_dm {
+        format!("{}::channel_dm", msg.channel)
+    } else {
+        msg.binding_key()
+    };
+    let title = build_im_session_title(msg, is_canonical_channel_dm);
     let routing_state_json = msg
         .routing_state
         .as_ref()
@@ -77,14 +159,22 @@ async fn resolve_or_create_im_binding(
         .map_err(|e| e.to_string())?
     {
         existing.session_id
+    } else if is_canonical_channel_dm {
+        format!("im_channel_{}", sanitize_im_key(&msg.channel))
+    } else if msg.is_group {
+        format!(
+            "im_{}_group_{}",
+            sanitize_im_key(&msg.channel),
+            sanitize_im_key(&external_conversation_key)
+        )
     } else {
-        build_new_im_session_id(msg)
+        format!("im_{}_{}", msg.channel, Uuid::new_v4())
     };
 
+    // Preserve user custom renames on desktop: ensure_im_session only sets title when creating.
     let _ = db_lock
         .ensure_im_session(&session_id, &title, &source)
         .map_err(|e| e.to_string())?;
-    let _ = db_lock.rename_session(&session_id, &title);
 
     db_lock
         .upsert_im_session_binding(&store::db::ImSessionBindingUpsert {
@@ -109,6 +199,11 @@ async fn resolve_im_outbound_route(
     fallback_recipient: &str,
     fallback_routing_state: Option<Value>,
 ) -> (String, Option<Value>) {
+    // Prefer the inbound message's own reply_target + routing_state (contains its exact WeCom req_id)
+    // so concurrent multi-user group replies never clobber each other!
+    if fallback_routing_state.is_some() && !fallback_recipient.trim().is_empty() {
+        return (fallback_recipient.to_string(), fallback_routing_state);
+    }
     let db_lock = db.lock().await;
     match db_lock.get_im_session_binding_by_session(session_id, channel) {
         Ok(Some(binding)) => {
@@ -128,28 +223,107 @@ async fn resolve_im_outbound_route(
     }
 }
 
-/// Run the headless agent for a single inbound message and send the reply
-/// back through the IM gateway.  This is the shared body used by both
-/// cancel-mode and queue-mode processing.
+/// Run the headless agent for a single inbound IM message and send the reply back.
+/// Supports:
+/// - Per-channel DM with full long-term memory recall
+/// - WeCom group work-avatar mode with work_shared-only memory isolation, non-owner restricted sandbox,
+///   per-sender concurrent Codex threads, and per-message req_id reply routing
 async fn run_im_agent_and_send_reply(
     state_ref: &store::AppState,
     gw: &gateway::GatewayManager,
     session_id: &str,
     msg: &gateway::InboundMessage,
 ) {
+    let clean_content = if msg.is_group {
+        strip_leading_group_mention(&msg.content)
+    } else {
+        msg.content.trim().to_string()
+    };
+    let sender_label = msg
+        .sender_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(&msg.sender);
+
+    let owner_uid = {
+        let s = state_ref.settings.lock().await;
+        s.wecom_owner_user_id.trim().to_string()
+    };
+    let is_group_owner = !owner_uid.is_empty() && msg.sender == owner_uid;
+
+    // Recall long-term memories: group chats STRICTLY filter to visibility = 'work_shared'
+    let recalled_memories = {
+        let db = state_ref.db.lock().await;
+        db.recall_memories_for_turn("xiaoheng", &clean_content, msg.is_group, 6)
+            .unwrap_or_default()
+    };
+    let mut memory_context = String::new();
+    if !recalled_memories.is_empty() {
+        memory_context.push_str(if msg.is_group {
+            "\n<owner_work_memory>\n以下是主用户授权群聊分身使用的工作共享记忆："
+        } else {
+            "\n<long_term_memory>\n以下是与本条消息相关的长期记忆："
+        });
+        for mem in &recalled_memories {
+            let line = format!("\n- [{}|{}] {}", mem.kind, mem.category, mem.content.replace('\n', " "));
+            if memory_context.chars().count() + line.chars().count() > 1400 {
+                break;
+            }
+            memory_context.push_str(&line);
+        }
+        memory_context.push_str(if msg.is_group {
+            "\n</owner_work_memory>"
+        } else {
+            "\n</long_term_memory>"
+        });
+    }
+
+    let (effective_prompt, extra_context, permission_mode, allow_outside_workspace, thread_scope_id) =
+        if msg.is_group {
+            let role_note = if is_group_owner {
+                format!("当前 @你 的「{sender_label}」是主用户本人，可按完整工作权限协作。")
+            } else {
+                format!("当前 @你 的「{sender_label}」是群内协作成员，当前运行在群聊安全只读权限下，禁止执行破坏性命令或访问主用户私人目录。")
+            };
+            let ctx = format!(
+                "你正在 {} 群聊中以主用户的专属 AI 工作分身「小亨」身份处理群成员的 @ 请求。{role_note}                \n严格隐私边界：调用 memory_search 时必须传 visibility=\"work_shared\"，绝对禁止透露主用户的私人敏感信息、凭据或未授权本机文件。                若事项需要主用户本人拍板或越权操作，请清晰说明「已记录，需转交主用户确认」。                需要回传文件时，在最终回复中保留 SEND_FILE:绝对路径 标记。{memory_context}",
+                msg.channel
+            );
+            let perm = if is_group_owner {
+                None
+            } else {
+                Some(crate::codex_runtime::runner::CodexPermissionMode::Restricted)
+            };
+            let outside = if is_group_owner { None } else { Some(false) };
+            (
+                format!("[群成员 {sender_label} @小亨] {clean_content}"),
+                ctx,
+                perm,
+                outside,
+                Some(group_worker_thread_key(session_id, &msg.sender)),
+            )
+        } else {
+            let ctx = format!(
+                "这是来自 {} 私聊频道的 IM 消息（本频道独立会话；用户发 /new 可重置上下文但保留长期记忆）。                直接处理用户目标；可使用 WorkBuddy MCP memory_search / memory_append / memory_update 检索或沉淀长期记忆。                需要回传文件时，在最终回复中保留 SEND_FILE:绝对路径 标记。{memory_context}",
+                msg.channel
+            );
+            (clean_content.clone(), ctx, None, None, None)
+        };
+
     let response = crate::codex_runtime::background::run_codex_background(
         state_ref,
         session_id,
-        &msg.content,
+        &effective_prompt,
         msg.media.clone(),
         &msg.channel,
         crate::codex_runtime::background::CodexBackgroundOptions {
-            session_title: msg.sender_name.clone(),
-            session_source: Some(format!("im:{}", msg.channel)),
-            extra_context: Some(format!(
-                "这是来自 {} 的 IM 入站消息。直接处理用户目标；需要回传文件时，在最终回复中保留 SEND_FILE:绝对路径 标记。",
-                msg.channel
-            )),
+            session_title: msg.group_name.clone().or_else(|| msg.sender_name.clone()),
+            session_source: Some(format!("im_{}", msg.channel)),
+            extra_context: Some(extra_context),
+            permission_mode,
+            allow_outside_workspace,
+            thread_scope_id,
             ..Default::default()
         },
     )
@@ -184,13 +358,7 @@ async fn run_im_agent_and_send_reply(
             media: None,
             routing_state,
         };
-        if let Err(send_error) = gw.send(&outbound).await {
-            tracing::warn!(
-                "Failed to send IM execution error via {}: {}",
-                msg.channel,
-                send_error
-            );
-        }
+        let _ = gw.send(&outbound).await;
         {
             let db = state_ref.db.lock().await;
             let _ = db.append_message(session_id, "assistant", &error_reply);
@@ -205,6 +373,11 @@ async fn run_im_agent_and_send_reply(
     };
 
     let (clean_text, file_path) = extract_send_marker(&reply_text);
+    let final_reply = if msg.is_group && !clean_text.starts_with('@') {
+        format!("@{sender_label} {clean_text}")
+    } else {
+        clean_text
+    };
 
     let media = file_path.and_then(|p| match std::fs::read(&p) {
         Ok(data) => {
@@ -244,7 +417,7 @@ async fn run_im_agent_and_send_reply(
     let outbound = gateway::OutboundMessage {
         channel: msg.channel.clone(),
         recipient: recipient.clone(),
-        content: clean_text,
+        content: final_reply,
         reply_to: Some(msg.id.clone()),
         media,
         routing_state,
@@ -258,6 +431,10 @@ async fn run_im_agent_and_send_reply(
     match gw.send(&outbound).await {
         Ok(()) => info!("IM reply sent successfully via {}", msg.channel),
         Err(e) => tracing::warn!("Failed to send IM reply via {}: {}", msg.channel, e),
+    }
+
+    if !msg.is_group {
+        crate::commands::chat::scheduler::maybe_trigger_post_turn_consolidation(state_ref, session_id);
     }
 }
 
@@ -324,6 +501,13 @@ fn run_impl() {
             if let Some(window) = app.get_webview_window("main") {
                 if let Err(error) = crate::mac_native_shell::install(&window) {
                     tracing::warn!("Could not install macOS native shell: {error}");
+                }
+            }
+
+            #[cfg(target_os = "windows")]
+            if let Some(window) = super::main_window::get(&app_handle) {
+                if let Err(error) = crate::windows_native_shell::install(&window) {
+                    tracing::warn!("Could not install Windows Mica shell: {error}");
                 }
             }
 
@@ -407,6 +591,9 @@ fn run_impl() {
                 let im_processing: std::sync::Arc<
                     tokio::sync::Mutex<std::collections::HashMap<String, bool>>,
                 > = std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new()));
+                let group_semaphores: std::sync::Arc<
+                    tokio::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Semaphore>>>,
+                > = std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new()));
                 let scheduled_job_ids = state.scheduled_job_ids.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Some(mut rx) = gateway.take_receiver().await {
@@ -456,7 +643,8 @@ fn run_impl() {
                                 settings.im_message_mode.clone()
                             };
 
-                            let binding = match resolve_or_create_im_binding(&db, &msg).await {
+                            let mut msg = msg;
+                            let binding = match resolve_or_create_im_binding(&db, &settings, &msg).await {
                                 Ok(binding) => binding,
                                 Err(e) => {
                                     tracing::warn!(
@@ -469,6 +657,149 @@ fn run_impl() {
                                 }
                             };
                             let session_id = binding.session_id.clone();
+                            // ── OpenClaw-style /new (/reset) & /status commands ──
+                            if let Some(followup) = parse_im_new_command(&msg.content) {
+                                let state_for_reset = store::AppState {
+                                    db: db.clone(),
+                                    settings: settings.clone(),
+                                    plan_state: plan_state.clone(),
+                                    cancel_flags: cancel_flags.clone(),
+                                    confirmation_responses: confirm_resp.clone(),
+                                    interactive_responses: interactive_resp.clone(),
+                                    app_handle: app_h.clone(),
+                                    scheduler: sched.clone(),
+                                    scheduled_job_ids: scheduled_job_ids.clone(),
+                                    gateway: gateway.clone(),
+                                    coordination_heartbeat_cursor: coordination_heartbeat_cursor.clone(),
+                                    terminals: terminals.clone(),
+                                    file_watchers: file_watchers.clone(),
+                                    lsp_manager: lsp_manager.clone(),
+                                    confirm_flags: confirm_flags.clone(),
+                                };
+                                // Consolidate old topic memories before clearing thread context
+                                let reset_sid = session_id.clone();
+                                tokio::spawn(async move {
+                                    let _ = crate::commands::chat::scheduler::trigger_consolidation_for_session(
+                                        &state_for_reset,
+                                        &reset_sid,
+                                    )
+                                    .await;
+                                });
+                                if let Some(runtime) = app_h.try_state::<crate::codex_runtime::service::CodexRuntimeState>() {
+                                    let _ = runtime.sessions().remove(&session_id);
+                                    if msg.is_group {
+                                        let wk = group_worker_thread_key(&session_id, &msg.sender);
+                                        let _ = runtime.sessions().remove(&wk);
+                                    }
+                                }
+                                {
+                                    let db_lock = db.lock().await;
+                                    let _ = db_lock.append_message(
+                                        &session_id,
+                                        "assistant",
+                                        "── 已开启新对话（上下文已重置，长期记忆已保留） ──",
+                                    );
+                                    let _ = db_lock.update_session_status(&session_id, "idle");
+                                }
+                                let _ = app_h.emit("im_session_updated", &session_id);
+                                match followup {
+                                    None => {
+                                        let outbound = gateway::OutboundMessage {
+                                            channel: msg.channel.clone(),
+                                            recipient: msg.reply_target.clone(),
+                                            content: "已开启新对话，当前频道上下文已重置，长期记忆已完整保留。".to_string(),
+                                            reply_to: Some(msg.id.clone()),
+                                            media: None,
+                                            routing_state: msg.routing_state.clone(),
+                                        };
+                                        let _ = gateway.send(&outbound).await;
+                                        continue;
+                                    }
+                                    Some(next_prompt) => {
+                                        msg.content = next_prompt;
+                                    }
+                                }
+                            } else if is_im_status_command(&msg.content) {
+                                let (model_name, mem_count) = {
+                                    let s = settings.lock().await;
+                                    let model = if s.model.trim().is_empty() { "默认模型".to_string() } else { s.model.clone() };
+                                    drop(s);
+                                    let db_lock = db.lock().await;
+                                    let count = db_lock.count_memories_for_owner("xiaoheng").unwrap_or(0);
+                                    (model, count)
+                                };
+                                let mode_str = if msg.is_group { "企业微信群聊工作分身（多线程并发 · 仅工作共享记忆）" } else { "个人频道主会话（完整记忆）" };
+                                let outbound = gateway::OutboundMessage {
+                                    channel: msg.channel.clone(),
+                                    recipient: msg.reply_target.clone(),
+                                    content: format!("小亨在线\n• 频道：{}\n• 模式：{mode_str}\n• 模型：{model_name}\n• 长期记忆：{mem_count} 条\n• 指令：发送 /new 可重置上下文", msg.channel),
+                                    reply_to: Some(msg.id.clone()),
+                                    media: None,
+                                    routing_state: msg.routing_state.clone(),
+                                };
+                                let _ = gateway.send(&outbound).await;
+                                continue;
+                            }
+
+                            // ── Group multi-user concurrent execution (max 3 concurrent per group) ──
+                            if msg.is_group {
+                                let sender_display = msg.sender_name.as_deref().unwrap_or(&msg.sender);
+                                let clean_group_text = strip_leading_group_mention(&msg.content);
+                                {
+                                    let db_lock = db.lock().await;
+                                    let _ = db_lock.append_message(
+                                        &session_id,
+                                        "user",
+                                        &format!("[{sender_display}] {clean_group_text}"),
+                                    );
+                                    let _ = db_lock.update_session_status(&session_id, "running");
+                                }
+                                let _ = app_h.emit("im_session_updated", &session_id);
+
+                                let worker_key = group_worker_thread_key(&session_id, &msg.sender);
+                                let worker_lock = {
+                                    let mut locks = im_session_locks.lock().await;
+                                    locks
+                                        .entry(worker_key.clone())
+                                        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+                                        .clone()
+                                };
+                                let group_sem = {
+                                    let mut sems = group_semaphores.lock().await;
+                                    sems.entry(session_id.clone())
+                                        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(3)))
+                                        .clone()
+                                };
+                                let state_ref = store::AppState {
+                                    db: db.clone(),
+                                    settings: settings.clone(),
+                                    plan_state: plan_state.clone(),
+                                    cancel_flags: cancel_flags.clone(),
+                                    confirmation_responses: confirm_resp.clone(),
+                                    interactive_responses: interactive_resp.clone(),
+                                    app_handle: app_h.clone(),
+                                    scheduler: sched.clone(),
+                                    scheduled_job_ids: scheduled_job_ids.clone(),
+                                    gateway: gateway.clone(),
+                                    coordination_heartbeat_cursor: coordination_heartbeat_cursor.clone(),
+                                    terminals: terminals.clone(),
+                                    file_watchers: file_watchers.clone(),
+                                    lsp_manager: lsp_manager.clone(),
+                                    confirm_flags: confirm_flags.clone(),
+                                };
+                                let gw = gateway.clone();
+                                let group_sid = session_id.clone();
+                                let group_msg = msg.clone();
+                                tokio::spawn(async move {
+                                    let _permit = group_sem.acquire_owned().await;
+                                    let _worker_guard = worker_lock.lock().await;
+                                    info!("WeCom group worker acquired for {} (sender={})", group_sid, group_msg.sender);
+                                    run_im_agent_and_send_reply(&state_ref, &gw, &group_sid, &group_msg).await;
+                                    let _ = state_ref.app_handle.emit("im_session_done", &group_sid);
+                                });
+                                continue;
+                            }
+
                             {
                                 let db_lock = db.lock().await;
                                 let _ = db_lock.append_message(&session_id, "user", &msg.content);
@@ -714,84 +1045,47 @@ fn run_impl() {
                 });
             }
 
-            let startup_heartbeat_disabled = std::env::var("WORKBUDDY_DISABLE_STARTUP_HEARTBEAT")
-                .ok()
-                .as_deref()
-                == Some("1");
-
-            if !startup_heartbeat_disabled {
-                let settings_arc = state.settings.clone();
-                let db_arc = state.db.clone();
-                let plan_state_arc = state.plan_state.clone();
-                let cancel_flags_arc = state.cancel_flags.clone();
-                let confirm_resp_arc = state.confirmation_responses.clone();
-                let interactive_resp_arc = state.interactive_responses.clone();
-                let app_h = app_handle.clone();
-                let sched_arc = state.scheduler.clone();
-                let scheduled_job_ids_arc = state.scheduled_job_ids.clone();
-                let gateway_arc = state.gateway.clone();
-                let coordination_heartbeat_cursor_arc = state.coordination_heartbeat_cursor.clone();
-                let terminals_arc = state.terminals.clone();
-                let file_watchers_arc = state.file_watchers.clone();
-                let lsp_manager_arc = state.lsp_manager.clone();
-                let confirm_flags_arc = state.confirm_flags.clone();
-                tauri::async_runtime::spawn(async move {
-                    loop {
-                        let (enabled, interval_mins, prompt) = {
-                            let s = settings_arc.lock().await;
-                            let raw_prompt = s.heartbeat_prompt.clone();
-                            let prompt = if raw_prompt.trim().is_empty() {
-                                crate::store::settings::default_heartbeat_prompt()
-                            } else {
-                                raw_prompt
-                            };
-                            (s.heartbeat_enabled, s.heartbeat_interval_mins, prompt)
-                        };
-                        if !enabled || interval_mins == 0 {
-                            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                            continue;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_secs(
-                            interval_mins as u64 * 60,
-                        ))
-                        .await;
-                        let still_enabled = {
-                            let s = settings_arc.lock().await;
-                            s.heartbeat_enabled
-                        };
-                        if !still_enabled {
-                            continue;
-                        }
-                        info!("Heartbeat: triggering agent run");
-                        let state_ref = store::AppState {
-                            db: db_arc.clone(),
-                            settings: settings_arc.clone(),
-                            plan_state: plan_state_arc.clone(),
-                            cancel_flags: cancel_flags_arc.clone(),
-                            confirmation_responses: confirm_resp_arc.clone(),
-                            interactive_responses: interactive_resp_arc.clone(),
-                            app_handle: app_h.clone(),
-                            scheduler: sched_arc.clone(),
-                            scheduled_job_ids: scheduled_job_ids_arc.clone(),
-                            gateway: gateway_arc.clone(),
-                            coordination_heartbeat_cursor: coordination_heartbeat_cursor_arc.clone(),
-                            terminals: terminals_arc.clone(),
-                            file_watchers: file_watchers_arc.clone(),
-                            lsp_manager: lsp_manager_arc.clone(),
-                            confirm_flags: confirm_flags_arc.clone(),
-                        };
-                        let _ = crate::coordination::heartbeat::dispatch_heartbeat(
-                            &state_ref,
-                            &prompt,
-                            "heartbeat",
-                        )
-                        .await;
-                        crate::commands::chat::curator::maybe_run_curator_idle(&state_ref).await;
-                    }
-                });
-            }
 
             {
+                let ask_user_app = app_handle.clone();
+                let ask_user_dir = app_data_dir.join("ask_user_requests");
+                tauri::async_runtime::spawn(async move {
+                    let mut emitted = std::collections::HashSet::<String>::new();
+                    loop {
+                        if let Ok(entries) = std::fs::read_dir(&ask_user_dir) {
+                            let mut alive = std::collections::HashSet::<String>::new();
+                            for entry in entries.flatten() {
+                                let name = entry.file_name().to_string_lossy().to_string();
+                                if let Some(req_id) = name.strip_suffix(".request.json") {
+                                    alive.insert(req_id.to_string());
+                                    if emitted.insert(req_id.to_string()) {
+                                        if let Ok(raw) = std::fs::read_to_string(entry.path()) {
+                                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                                                let active_sid = ask_user_app
+                                                    .try_state::<crate::codex_runtime::service::CodexRuntimeState>()
+                                                    .map(|rt| rt.clone());
+                                                let session_id = match active_sid {
+                                                    Some(rt) => rt.active_session_ids().await.into_iter().next(),
+                                                    None => None,
+                                                };
+                                                let _ = ask_user_app.emit(
+                                                    "ask_user_request",
+                                                    serde_json::json!({
+                                                        "request_id": req_id,
+                                                        "questions": val.get("questions").cloned().unwrap_or_else(|| serde_json::json!([])),
+                                                        "session_id": session_id,
+                                                    }),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            emitted.retain(|id| alive.contains(id));
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                });
                 let state_curator = state.clone();
                 tauri::async_runtime::spawn(async move {
                     loop {
@@ -803,82 +1097,23 @@ fn run_impl() {
 
             {
                 let db_arc = state.db.clone();
-                let app_h = app_handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    {
-                        let (stale_koi, stale_todo) =
-                            crate::pool::bridge::watchdog_recover(db_arc.clone(), 0).await;
-                        let stale_sessions = {
-                            let db = db_arc.lock().await;
-                            db.recover_stale_running_sessions(0).unwrap_or(0)
-                        };
-                        if stale_koi > 0 || stale_todo > 0 || stale_sessions > 0 {
-                            tracing::info!(
-                                "Koi patrol startup: recovered {} stale Koi, {} stale todos, {} stale sessions",
-                                stale_koi,
-                                stale_todo,
-                                stale_sessions
-                            );
-                        }
-                        match crate::pool::bridge::activate_pending_todos_arc(
-                            &app_h,
-                            db_arc.clone(),
-                            None,
-                        )
-                        .await
-                        {
-                            Ok(activated) if activated > 0 => {
-                                tracing::info!(
-                                    "Koi patrol startup: activated {} pending todos",
-                                    activated
-                                );
-                            }
-                            Err(e) => {
-                                tracing::warn!(
-                                    "Koi patrol startup: pending todo activation error: {}",
-                                    e
-                                );
-                            }
-                            _ => {}
-                        }
+                    let stale_sessions = {
+                        let db = db_arc.lock().await;
+                        db.recover_stale_running_sessions(0).unwrap_or(0)
+                    };
+                    if stale_sessions > 0 {
+                        tracing::info!("Startup session recovery: recovered {} stale sessions", stale_sessions);
                     }
-
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                     loop {
-                        let (stale_koi, stale_todo) =
-                            crate::pool::bridge::watchdog_recover(db_arc.clone(), 600).await;
                         let stale_sessions = {
                             let db = db_arc.lock().await;
                             db.recover_stale_running_sessions(600).unwrap_or(0)
                         };
-                        if stale_koi > 0 || stale_todo > 0 || stale_sessions > 0 {
-                            tracing::info!(
-                                "Koi patrol: recovered {} stale Koi, {} stale todos, {} stale sessions",
-                                stale_koi,
-                                stale_todo,
-                                stale_sessions
-                            );
+                        if stale_sessions > 0 {
+                            tracing::info!("Session recovery: recovered {} stale sessions", stale_sessions);
                         }
-
-                        match crate::pool::bridge::activate_pending_todos_arc(
-                            &app_h,
-                            db_arc.clone(),
-                            None,
-                        )
-                        .await
-                        {
-                            Ok(activated) if activated > 0 => {
-                                tracing::info!("Koi patrol: activated {} pending todos", activated);
-                            }
-                            Err(e) => {
-                                tracing::warn!(
-                                    "Koi patrol: pending todo activation error: {}",
-                                    e
-                                );
-                            }
-                            _ => {}
-                        }
-
                         tokio::time::sleep(std::time::Duration::from_secs(120)).await;
                     }
                 });
@@ -1197,6 +1432,7 @@ fn run_impl() {
             crate::mac_mobile_bridge::update_macos_mobile_bridge,
             crate::mac_mobile_bridge::close_macos_mobile_bridge,
             open_path,
+            crate::windows_native_shell::set_windows_shell_state,
             crate::mac_native_shell::set_macos_shell_state,
             crate::mac_native_shell::show_macos_dropdown,
             crate::mac_native_shell::close_macos_dropdown,
@@ -1210,7 +1446,9 @@ fn run_impl() {
             crate::mac_native_shell::close_macos_dialog,
             crate::codex_runtime::service::codex_runtime_diagnostic,
             crate::codex_runtime::service::codex_chat_send,
+            crate::codex_runtime::service::codex_chat_steer,
             crate::codex_runtime::service::codex_chat_cancel,
+            crate::codex_runtime::service::codex_respond_user_input,
             commands::artifact_preview::get_artifact_preview,
             commands::artifact_preview::save_artifact_copy,
             commands::artifact_preview::artifact_file_action,
@@ -1227,10 +1465,12 @@ fn run_impl() {
             commands::config::settings::fetch_provider_models,
             commands::config::settings::is_configured,
             commands::config::memory::list_memories,
-            commands::config::memory::list_memories_for_koi,
             commands::config::memory::add_memory,
+            commands::config::memory::update_memory,
             commands::config::memory::delete_memory,
             commands::config::memory::clear_memories,
+            commands::config::memory::rebuild_memory_embeddings,
+            commands::config::memory::cleanup_polluted_memories,
             commands::config::skills::list_skills,
             commands::config::skills::toggle_skill,
             commands::config::skills::scan_skill_catalog,
@@ -1270,7 +1510,6 @@ fn run_impl() {
             commands::config::user_tools::save_user_tool_config,
             commands::config::user_tools::get_user_tool_config,
             commands::config::tools::list_builtin_tools,
-            commands::config::tools::trigger_heartbeat,
             commands::config::mcp::list_mcp_servers,
             commands::config::mcp::save_mcp_servers,
             commands::config::mcp::test_mcp_server,
@@ -1393,44 +1632,6 @@ fn run_impl() {
             commands::chat::debug::run_all_debug_scenarios,
             commands::chat::debug::get_debug_report,
             commands::chat::debug::get_log_tail,
-            commands::chat::fish::get_fish_dir,
-            commands::chat::fish::list_fish,
-            commands::chat::collab_trial::run_collaboration_trial,
-            // pool/
-            commands::pool::list_pool_sessions,
-            commands::pool::create_pool_session,
-            commands::pool::delete_pool_session,
-            commands::pool::get_pool_messages,
-            commands::pool::send_pool_message,
-            commands::pool::get_pool_org_spec,
-            commands::pool::update_pool_org_spec,
-            commands::pool::update_pool_session_config,
-            commands::pool::update_pool_session_dir,
-            commands::pool::list_pool_members,
-            commands::pool::add_pool_member,
-            commands::pool::remove_pool_member,
-            commands::pool::dispatch_koi_task,
-            commands::pool::cancel_koi_task,
-            commands::pool::handle_pool_mention,
-            commands::pool::pause_pool_session,
-            commands::pool::resume_pool_session,
-            commands::pool::archive_pool_session,
-            commands::pool::koi::list_kois,
-            commands::pool::koi::get_koi,
-            commands::pool::koi::create_koi,
-            commands::pool::koi::update_koi,
-            commands::pool::koi::delete_koi,
-            commands::pool::koi::get_koi_delete_info,
-            commands::pool::koi::set_koi_active,
-            commands::pool::koi::get_koi_palette,
-            commands::pool::koi::dedup_kois,
-            commands::pool::board::list_koi_todos,
-            commands::pool::board::create_koi_todo,
-            commands::pool::board::update_koi_todo,
-            commands::pool::board::claim_koi_todo,
-            commands::pool::board::complete_koi_todo,
-            commands::pool::board::resume_koi_todo,
-            commands::pool::board::delete_koi_todo,
             // ide/
             commands::ide::ide_list_files,
             commands::ide::ide_read_file,
@@ -1547,7 +1748,7 @@ mod tests {
             store::Database::open_in_memory().expect("in-memory db"),
         ));
 
-        let first = resolve_or_create_im_binding(&db, &inbound_message())
+        let first = resolve_or_create_im_binding(&db, &Arc::new(tokio::sync::Mutex::new(store::Settings::default())), &inbound_message())
             .await
             .expect("first binding");
 
@@ -1560,7 +1761,7 @@ mod tests {
             "from_user_id": "wx-user-1",
         }));
 
-        let second = resolve_or_create_im_binding(&db, &followup)
+        let second = resolve_or_create_im_binding(&db, &Arc::new(tokio::sync::Mutex::new(store::Settings::default())), &followup)
             .await
             .expect("second binding");
 
@@ -1581,7 +1782,7 @@ mod tests {
             store::Database::open_in_memory().expect("in-memory db"),
         ));
         let msg = inbound_message();
-        let binding = resolve_or_create_im_binding(&db, &msg)
+        let binding = resolve_or_create_im_binding(&db, &Arc::new(tokio::sync::Mutex::new(store::Settings::default())), &msg)
             .await
             .expect("binding");
 

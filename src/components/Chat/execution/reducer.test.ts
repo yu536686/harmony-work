@@ -109,7 +109,7 @@ describe("TurnExecutionModel 聚合", () => {
 
     expect(failed.steps[0].state).toBe("failed");
     expect(failed.steps[0].isError).toBe(true);
-    expect(failed.steps[0].expanded).toBe(true);
+    expect(failed.steps[0].expanded).toBe(false);
     // 单个工具失败不等于整轮失败
     expect(failed.state).toBe("running");
   });
@@ -307,7 +307,7 @@ describe("轮次收尾", () => {
 
     const errored = reduce(running, { type: "error", message: "boom" });
     expect(errored.steps[0].state).toBe("failed");
-    expect(errored.steps[0].expanded).toBe(true);
+    expect(errored.steps[0].expanded).toBe(false);
   });
 
   it("已经结束的步骤不会被收尾规则改写", () => {

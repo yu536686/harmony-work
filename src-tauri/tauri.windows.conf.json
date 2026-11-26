@@ -10,8 +10,9 @@
         "minWidth": 980,
         "minHeight": 680,
         "center": true,
+        "transparent": true,
         "decorations": false,
-        "shadow": false,
+        "shadow": true,
         "resizable": true,
         "dragDropEnabled": true,
         "fullscreen": false

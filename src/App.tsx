@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Provider, useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
@@ -9,8 +9,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Sun,
-  UsersRound,
-  Settings2,
   Minus,
   Square as WindowSquare,
   X,
@@ -25,7 +23,6 @@ import { classifyMainChatSession } from "./utils/session";
 import type { TaskCenterTarget, SessionActivity } from "./tasks/taskCenter";
 import type { CommandPaletteTarget } from "./services/tauri/globalSearch";
 import { applyFontScale, getFontScale } from "./utils/fontScale";
-import { PRODUCT_BRAND } from "./branding";
 import i18n, { setLanguage } from "./i18n";
 import {
   normalizeWorkspaceRoute,
@@ -40,21 +37,24 @@ import Chat from "./components/Chat";
 import MobileBridgeWizard, { mobileBridgeStorageKey, mobileBridgeTokenKey } from "./components/MobileBridgeWizard";
 import { BridgePeer, type BridgeSignal } from "./bridgePeer";
 import { DirectFileSender } from "./directFileSender";
+import PortalButton from "./components/PortalEffects/PortalButton";
+import { playThemeHalo, usePortalLight } from "./components/PortalEffects/portalLight";
 import BrandWordmark from "./components/BrandWordmark";
-import SidebarSection, { SidebarDisclosure } from "./components/SidebarSection";
+import { SidebarDisclosure } from "./components/SidebarSection";
 import { NativeUpdateBridge, UpdateBadge } from "./updates/UpdateControls";
 import { nativeUpdateStore } from "./updates/nativeUpdateStore";
 import Toaster from "./components/Toaster";
 import ConfirmDialog from "./components/ConfirmDialog";
 import { useMacNativeMenu } from "./components/ui/useMacNativeMenu";
+import { useAnimatedPresence } from "./hooks/useAnimatedPresence";
 import "./theme.css";
 import "./App.css";
 import "./macos.css";
 import "./windows.css";
+import "./components/PortalEffects/portalEffects.css";
+import "./themes/spatialStudio.css";
 
 const Memory = lazy(() => import("./components/Memory"));
-const SchoolPage = lazy(() => import("./components/School"));
-const Pond = lazy(() => import("./components/Pond"));
 const Skills = lazy(() => import("./components/Skills"));
 const Marketing = lazy(() => import("./components/Marketing"));
 const WatchLibrary = lazy(() => import("./components/WatchLibrary"));
@@ -72,7 +72,6 @@ const Bootstrap = lazy(() => import("./components/Bootstrap"));
 const Account = lazy(() => import("./components/Account"));
 const OverlayApp = lazy(() => import("./components/Overlay"));
 type Tab = WorkspaceNavigationTab;
-type SchoolSubTab = "fish" | "koi";
 
 // Detect if we are running in the overlay window
 const IS_OVERLAY = new URLSearchParams(window.location.search).get("overlay") === "1";
@@ -97,31 +96,111 @@ function readMigratedStorage(key: string, legacyKey: string): string | null {
   return legacy;
 }
 
-function WindowTitlebar() {
+interface WindowTitlebarProps {
+  runningCount?: number;
+  colorMode?: "light" | "dark";
+  sidebarCollapsed?: boolean;
+  onOpenCommandPalette?: () => void;
+  onOpenTasks?: () => void;
+  onToggleColorMode?: (origin?: Pick<MouseEvent, "clientX" | "clientY">) => void;
+  onToggleSidebar?: () => void;
+}
+
+function WindowTitlebar({
+  runningCount = 0,
+  colorMode = "light",
+  sidebarCollapsed = false,
+  onOpenCommandPalette,
+  onOpenTasks,
+  onToggleColorMode,
+  onToggleSidebar,
+}: WindowTitlebarProps) {
   const appWindow = getCurrentWindow();
   return (
     <div
-      className="window-titlebar"
+      className="window-titlebar spatial-titlebar"
       data-tauri-drag-region
       onDoubleClick={() => { void appWindow.toggleMaximize(); }}
     >
-      <div className="window-drag-region" data-tauri-drag-region />
-      <div className="window-controls" onDoubleClick={(event) => event.stopPropagation()}>
-        <button type="button" aria-label="最小化" title="最小化" onClick={() => { void appWindow.minimize(); }}>
-          <Minus size={14} strokeWidth={1.7} aria-hidden="true" />
-        </button>
-        <button type="button" aria-label="最大化或还原" title="最大化或还原" onClick={() => { void appWindow.toggleMaximize(); }}>
-          <WindowSquare size={11} strokeWidth={1.7} aria-hidden="true" />
-        </button>
-        <button type="button" className="window-close" aria-label="关闭" title="关闭" onClick={() => { void appWindow.close(); }}>
-          <X size={14} strokeWidth={1.7} aria-hidden="true" />
-        </button>
+      <div className="spatial-titlebar-left" data-tauri-drag-region>
+        <div className="spatial-titlebar-brand" data-tauri-drag-region>
+          <BrandWordmark className="spatial-titlebar-wordmark" />
+          <UpdateBadge />
+        </div>
+        {onToggleSidebar && (
+          <button
+            type="button"
+            className="spatial-titlebar-action spatial-sidebar-toggle"
+            title={sidebarCollapsed ? "展开导航栏" : "收起导航栏"}
+            aria-label={sidebarCollapsed ? "展开导航栏" : "收起导航栏"}
+            onClick={onToggleSidebar}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={15} strokeWidth={1.8} /> : <PanelLeftClose size={15} strokeWidth={1.8} />}
+          </button>
+        )}
+        {runningCount > 0 && onOpenTasks && (
+          <button
+            type="button"
+            className="spatial-pulse-pill"
+            onClick={onOpenTasks}
+            onDoubleClick={(event) => event.stopPropagation()}
+            title={`查看 ${runningCount} 个运行中的任务`}
+          >
+            <span className="spatial-pulse-dot" aria-hidden="true" />
+            <span>{runningCount} 运行中</span>
+          </button>
+        )}
+      </div>
+      <div className="spatial-titlebar-center" onDoubleClick={(event) => event.stopPropagation()}>
+        {onOpenCommandPalette ? (
+          <button
+            type="button"
+            className="spatial-omni-trigger portal-lit"
+            onClick={onOpenCommandPalette}
+            aria-label="打开搜索与命令面板"
+          >
+            <Search size={13} strokeWidth={2} aria-hidden="true" />
+            <span>搜索会话、成果、项目或快速指令...</span>
+            <span className="spatial-kbd-group" aria-hidden="true">
+              <kbd className="spatial-kbd">Ctrl</kbd>
+              <kbd className="spatial-kbd">K</kbd>
+            </span>
+          </button>
+        ) : (
+          <div className="window-drag-region" data-tauri-drag-region />
+        )}
+      </div>
+      <div className="spatial-titlebar-right" onDoubleClick={(event) => event.stopPropagation()}>
+        {onToggleColorMode && (
+          <button
+            type="button"
+            className="spatial-titlebar-action"
+            title={colorMode === "dark" ? "切换通透浅色模式" : "切换深邃暗色模式"}
+            aria-label={colorMode === "dark" ? "切换浅色模式" : "切换深色模式"}
+            onClick={(event) => onToggleColorMode(event.detail ? event : undefined)}
+          >
+            {colorMode === "dark" ? <Sun size={15} strokeWidth={1.8} /> : <Moon size={15} strokeWidth={1.8} />}
+          </button>
+        )}
+        <div className="window-controls">
+          <button type="button" aria-label="最小化" title="最小化" onClick={() => { void appWindow.minimize(); }}>
+            <Minus size={14} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+          <button type="button" aria-label="最大化或还原" title="最大化或还原" onClick={() => { void appWindow.toggleMaximize(); }}>
+            <WindowSquare size={11} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+          <button type="button" className="window-close" aria-label="关闭" title="关闭" onClick={() => { void appWindow.close(); }}>
+            <X size={14} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </div>
   );
 }
 
 function AppContent() {
+  usePortalLight();
   const dispatch = useDispatch();
   const { t } = useTranslation();
   const { showOnboarding, settings } = useSelector((s: RootState) => s.settings);
@@ -135,7 +214,24 @@ function AppContent() {
   ), [runningSessions, sessionOutcomes]);
   const [creativeFocus, setCreativeFocus] = useState<{ id: string; result: boolean } | null>(null);
   const [schedulerFocus, setSchedulerFocus] = useState<string | null>(null);
+  const [schedulerFocusNonce, setSchedulerFocusNonce] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
+
+  // Suppress WebView2 / browser default context menu (Reload, Save As, Print, etc.)
+  // everywhere except active editable text fields; custom React context menus still work.
+  useEffect(() => {
+    const suppressGenericContextMenu = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const editable = target?.closest(
+        "input:not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled]), [contenteditable='true'], [contenteditable='']",
+      );
+      if (editable) return;
+      event.preventDefault();
+    };
+    window.addEventListener("contextmenu", suppressGenericContextMenu);
+    return () => window.removeEventListener("contextmenu", suppressGenericContextMenu);
+  }, []);
   useEffect(() => {
     if (showOnboarding || IS_OVERLAY) return;
     const shortcut = (event: KeyboardEvent) => {
@@ -148,15 +244,12 @@ function AppContent() {
   }, [showOnboarding]);
   const [activeTab, setActiveTab] = useState<Tab>("chat");
   const [marketingUser, setMarketingUser] = useState<MarketingUser | null>(() => readRememberedMarketingUser());
-  const [marketingExpanded, setMarketingExpanded] = useState(true);
-  const [creativeExpanded, setCreativeExpanded] = useState(true);
-  const [systemExpanded, setSystemExpanded] = useState(true);
-  const [collaborationExpanded, setCollaborationExpanded] = useState(
-    () => localStorage.getItem("harmony-work.collaboration-expanded") !== "false",
-  );
+  const [marketingExpanded, setMarketingExpanded] = useState(!IS_WINDOWS);
+  const [creativeExpanded, setCreativeExpanded] = useState(!IS_WINDOWS);
   const [mobileBridgeOpen, setMobileBridgeOpen] = useState(false);
   const [mobileBridgeRevision, setMobileBridgeRevision] = useState(0);
   const [mobilePeerState, setMobilePeerState] = useState<"connecting" | "direct" | "fallback">("fallback");
+  const [mobileBoundCount, setMobileBoundCount] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("workbuddy.sidebarCollapsed") === "true");
 
   useLayoutEffect(() => {
@@ -209,11 +302,18 @@ function AppContent() {
   }, [marketingUser?.id, mobileBridgeOpen, dispatch]);
 
   useEffect(() => {
-    if (!HAS_MOBILE_BRIDGE || !marketingUser) return;
+    if (!HAS_MOBILE_BRIDGE || !marketingUser) {
+      setMobileBoundCount(0);
+      setMobilePeerState("fallback");
+      return;
+    }
     setMobilePeerState("fallback");
     const desktopId = localStorage.getItem(mobileBridgeStorageKey(marketingUser.id));
     const deviceToken = localStorage.getItem(mobileBridgeTokenKey(marketingUser.id));
-    if (!desktopId || !deviceToken || typeof RTCPeerConnection === "undefined") return;
+    if (!desktopId || !deviceToken) {
+      setMobileBoundCount(0);
+      return;
+    }
     let stopped = false;
     const peers = new Map<string, BridgePeer>();
     const senders = new Map<string, DirectFileSender>();
@@ -223,7 +323,10 @@ function AppContent() {
       .then(async result => {
         if (stopped || !result) return;
         const { devices } = result;
-        await Promise.all(devices.filter(item => item.desktopDeviceId === desktopId).map(async link => {
+        const boundLinks = devices.filter(item => item.desktopDeviceId === desktopId);
+        setMobileBoundCount(boundLinks.length);
+        if (typeof RTCPeerConnection === "undefined") return;
+        await Promise.all(boundLinks.map(async link => {
           if (stopped) return;
           let sender: DirectFileSender;
           const peer = new BridgePeer({
@@ -270,15 +373,19 @@ function AppContent() {
       if (!sessionId) return;
       if (type === "run_status") {
         dispatch(chatActions.setRunning({ sessionId, running: true }));
+        dispatch(sessionsActions.updateSessionStatus({ id: sessionId, status: "running" }));
       } else if (type === "done") {
         dispatch(chatActions.setRunning({ sessionId, running: false }));
+        dispatch(sessionsActions.updateSessionStatus({ id: sessionId, status: "idle" }));
         const isOpen = store.getState().sessions.activeSessionId === sessionId && activeTab === "chat" && document.visibilityState === "visible";
         dispatch(chatActions.setSessionOutcome({ sessionId, outcome: isOpen ? null : "unread" }));
       } else if (type === "error") {
         dispatch(chatActions.setRunning({ sessionId, running: false }));
+        dispatch(sessionsActions.updateSessionStatus({ id: sessionId, status: "idle" }));
         dispatch(chatActions.setSessionOutcome({ sessionId, outcome: "error" }));
       } else if (type === "cancelled") {
         dispatch(chatActions.setRunning({ sessionId, running: false }));
+        dispatch(sessionsActions.updateSessionStatus({ id: sessionId, status: "idle" }));
       }
     });
     return () => { void unlisten.then((fn) => fn()); };
@@ -305,8 +412,8 @@ function AppContent() {
   const [harmonyCutSessionId, setHarmonyCutSessionId] = useState<string | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const userMenuPresence = useAnimatedPresence(userMenuOpen, 180);
   const nativeUserMenu = useMacNativeMenu(userMenuRef, userMenuOpen, () => setUserMenuOpen(false));
-  const [schoolSubTab, setSchoolSubTab] = useState<SchoolSubTab>("fish");
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   /** Tabs that have been opened at least once — stay mounted to preserve state. */
   const [mountedTabs, setMountedTabs] = useState<Set<Tab>>(() => new Set(["chat"]));
@@ -315,6 +422,11 @@ function AppContent() {
   const [theme, setTheme] = useState<'violet' | 'gold'>(() => {
     return (readMigratedStorage('workbuddy-theme', 'piscis-theme') as 'violet' | 'gold') || 'violet';
   });
+  const selectTheme = (next: typeof theme, origin?: Pick<MouseEvent, "clientX" | "clientY">) => {
+    if (next === theme) return;
+    setTheme(next);
+    if (IS_WINDOWS) playThemeHalo(origin);
+  };
   const [colorMode, setColorMode] = useState<'light' | 'dark'>(() => {
     return (readMigratedStorage('workbuddy-color-mode', 'piscis-color-mode') as 'light' | 'dark')
       || (IS_MACOS && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -322,6 +434,9 @@ function AppContent() {
   useEffect(() => {
     if (IS_MACOS && isTauri()) {
       void invoke("set_macos_shell_state", { width: sidebarCollapsed ? 64 : 280, dark: colorMode === "dark" });
+    }
+    if (IS_WINDOWS && isTauri()) {
+      void invoke("set_windows_shell_state", { dark: colorMode === "dark" }).catch(() => {});
     }
   }, [sidebarCollapsed, colorMode]);
   const [followsSystemColorMode, setFollowsSystemColorMode] = useState(
@@ -378,10 +493,6 @@ function AppContent() {
   useEffect(() => {
     localStorage.setItem("workbuddy.sidebarCollapsed", String(sidebarCollapsed));
   }, [sidebarCollapsed]);
-
-  useEffect(() => {
-    localStorage.setItem("harmony-work.collaboration-expanded", String(collaborationExpanded));
-  }, [collaborationExpanded]);
 
   // Pond IDE assistant → jump to main Chat (鱼池CLI tab).
   useEffect(() => {
@@ -505,6 +616,7 @@ function AppContent() {
         console.error("[IM] im_session_done error:", e);
       }
       dispatch(chatActions.setRunning({ sessionId: sid, running: false }));
+      dispatch(sessionsActions.updateSessionStatus({ id: sid, status: "idle" }));
       dispatch(chatActions.clearStreaming(sid));
     });
     return () => { unlisten.then((fn) => fn()); };
@@ -525,8 +637,16 @@ function AppContent() {
     return () => { unlisten.then((fn) => fn()); };
   }, [dispatch]);
 
+  const renderDesktopShell = (body: ReactNode, titlebarProps?: WindowTitlebarProps) => (
+    <div className="desktop-window">
+      {IS_MACOS && <NativeUpdateBridge />}
+      {IS_WINDOWS && <WindowTitlebar {...titlebarProps} />}
+      <div className="desktop-window-content">{body}</div>
+    </div>
+  );
+
   if (!initialized) {
-    return (
+    return renderDesktopShell(
       <>
         <div className="loading-screen">
           <div className="loading-spinner" />
@@ -545,7 +665,7 @@ function AppContent() {
         dispatch(settingsActions.setShowOnboarding(true));
       }
     };
-    return (
+    return renderDesktopShell(
       <>
         <Suspense fallback={<div className="loading-screen"><div className="loading-spinner" /><p>{t("common.loadingApp")}</p></div>}>
           <Bootstrap onComplete={completeBootstrap} onUserChange={setMarketingUser} />
@@ -556,7 +676,7 @@ function AppContent() {
   }
 
   if (showOnboarding) {
-    return (
+    return renderDesktopShell(
       <>
         <Suspense fallback={<div className="loading-screen"><div className="loading-spinner" /><p>{t("common.loadingApp")}</p></div>}>
           <Onboarding onComplete={() => {
@@ -569,7 +689,7 @@ function AppContent() {
     );
   }
 
-  const navigateTab = (requestedRoute: string, opts?: { schoolSubTab?: SchoolSubTab }) => {
+  const navigateTab = (requestedRoute: string) => {
     if (marketingUser && marketingUser.accountType !== "marketing" &&
       ["marketing-assets", "watch-library", "marketing-dashboard", "harmony-cut"].includes(requestedRoute)) {
       setActiveTab("account");
@@ -582,8 +702,6 @@ function AppContent() {
     }
     const { route, settingsSection: nextSettingsSection } = normalizeWorkspaceRoute(requestedRoute);
     setSettingsSection(nextSettingsSection);
-    if (route === "members") setSchoolSubTab(opts?.schoolSubTab ?? "fish");
-    if (route === "experts") setSchoolSubTab("koi");
     setActiveTab(route);
   };
 
@@ -598,7 +716,8 @@ function AppContent() {
       setActiveTab(target.kind === "image" ? "creative-image" : "creative-music");
     } else {
       setSchedulerFocus(target.taskId);
-      setActiveTab("scheduler");
+      setSchedulerFocusNonce((value) => value + 1);
+      setActiveTab("task-center");
     }
   };
 
@@ -672,24 +791,37 @@ function AppContent() {
         ? creativeExpanded
         : false);
 
+    const isNewChat = item.action === "new-chat";
     return (
       <Fragment key={item.id}>
-        <button
-          className={`nav-item ${item.activeRoutes.includes(activeTab) ? "active" : ""}`}
-          onClick={() => handleNavigationItemClick(item)}
-          title={navigationLabel(item.label)}
-          aria-expanded={item.children ? expanded : undefined}
-        >
-          <span className="nav-icon"><Icon size={17} strokeWidth={1.8} /></span>
-          <span className="nav-label">{navigationLabel(item.label)}</span>
-          {item.children && <ChevronRight className="nav-caret sidebar-disclosure-chevron" data-expanded={expanded} size={14} aria-hidden="true" />}
-        </button>
+        {isNewChat ? (
+          <PortalButton
+            metal={IS_WINDOWS}
+            className={`nav-item portal-lit spatial-new-chat-cta ${item.activeRoutes.includes(activeTab) ? "active" : ""}`}
+            onClick={() => handleNavigationItemClick(item)}
+            title={navigationLabel(item.label)}
+          >
+            <span className="nav-icon"><Icon size={16} strokeWidth={1.9} /></span>
+            <span className="nav-label">{navigationLabel(item.label)}</span>
+          </PortalButton>
+        ) : (
+          <button
+            className={`nav-item portal-lit ${item.activeRoutes.includes(activeTab) ? "active" : ""}`}
+            onClick={() => handleNavigationItemClick(item)}
+            title={navigationLabel(item.label)}
+            aria-expanded={item.children ? expanded : undefined}
+          >
+            <span className="nav-icon"><Icon size={16} strokeWidth={1.8} /></span>
+            <span className="nav-label">{navigationLabel(item.label)}</span>
+            {item.children && <ChevronRight className="nav-caret sidebar-disclosure-chevron" data-expanded={expanded} size={14} aria-hidden="true" />}
+          </button>
+        )}
         {item.children && <SidebarDisclosure expanded={expanded}>
           <div className="nav-subitems">
             {item.children.map((child) => (
               <button
                 key={child.id}
-                className={`nav-subitem ${activeTab === child.route ? "active" : ""}`}
+                className={`nav-subitem portal-lit ${activeTab === child.route ? "active" : ""}`}
                 onClick={() => handleNavigationChildClick(child)}
               >
                 {navigationLabel(child.label)}
@@ -738,12 +870,30 @@ function AppContent() {
       setAccountSyncBusy(false);
     }
   };
-  return (
+  const runningSessionsCount = Object.values(runningSessions).filter(Boolean).length;
+  const mobileConnected = Boolean(marketingUser) && mobileBoundCount > 0;
+  const mobileTooltip = mobileConnected
+    ? `连接手机 · 已连接（${mobilePeerState === "direct" ? "P2P 直连" : "云端通道"}）`
+    : "连接手机 · 未连接";
+  const toggleColorMode = (origin?: Pick<MouseEvent, "clientX" | "clientY">) => {
+    if (IS_WINDOWS) playThemeHalo(origin);
+    setFollowsSystemColorMode(false);
+    setColorMode((m) => (m === "dark" ? "light" : "dark"));
+  };
+  const paletteQuickActions = [
+    { id: "new-chat", label: "＋ 新建对话", onRun: () => { setActiveTab("chat"); setNewChatRequest((value) => value + 1); } },
+    { id: "task-center", label: "任务中心", onRun: () => navigateTab("task-center") },
+    { id: "creative-image", label: "AI 图片创作", onRun: () => navigateTab("creative-image") },
+    ...(marketingUser?.accountType === "marketing" ? [{ id: "watch-library", label: "腕表如诗看板", onRun: () => navigateTab("watch-library") }] : []),
+    { id: "toggle-color", label: colorMode === "dark" ? "切换通透浅色" : "切换深邃暗色", onRun: () => toggleColorMode() },
+    { id: "settings", label: "系统设置", onRun: () => navigateTab("settings") },
+  ];
+
+  return renderDesktopShell(
     <div className={`app ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="sidebar-header">
           <div className="sidebar-brand">
-            <img src={PRODUCT_BRAND.iconPath} className="logo" alt="" aria-hidden="true" />
             <BrandWordmark className="app-name" />
             <UpdateBadge />
           </div>
@@ -752,10 +902,7 @@ function AppContent() {
             className="color-mode-toggle"
             title={colorMode === "dark" ? t("nav.colorModeLight") : t("nav.colorModeDark")}
             aria-label={colorMode === "dark" ? t("nav.colorModeLight") : t("nav.colorModeDark")}
-            onClick={() => {
-              setFollowsSystemColorMode(false);
-              setColorMode((m) => (m === "dark" ? "light" : "dark"));
-            }}
+            onClick={(event) => toggleColorMode(event.detail ? event : undefined)}
           >
             {colorMode === "dark" ? <Sun size={15} strokeWidth={1.8} /> : <Moon size={15} strokeWidth={1.8} />}
           </button>
@@ -772,28 +919,13 @@ function AppContent() {
         <div className="sidebar-body">
         <button type="button" className="sidebar-search" title="搜索与命令" aria-label="搜索与命令" onClick={() => setSearchOpen(true)}><Search size={16} /><span>搜索</span></button>
         <nav className="sidebar-nav" aria-label="功能模块">
-          <div className="sidebar-section-label">工作</div>
           {WORKSPACE_NAVIGATION.work.map(renderNavigationItem)}
-
-          <SidebarSection label="协作" icon={UsersRound} expanded={collaborationExpanded && !sidebarCollapsed}
-            onToggle={() => { if (sidebarCollapsed) setSidebarCollapsed(false); setCollaborationExpanded(value => sidebarCollapsed || !value); }}>
-            <div className="sidebar-navigation-group">
-              {WORKSPACE_NAVIGATION.collaboration.map(renderNavigationItem)}
-            </div>
-          </SidebarSection>
-
-          <SidebarSection label="系统" icon={Settings2} expanded={systemExpanded && !sidebarCollapsed}
-            onToggle={() => { if (sidebarCollapsed) setSidebarCollapsed(false); setSystemExpanded(value => sidebarCollapsed || !value); }}>
-            <div className="sidebar-navigation-group">
-              {WORKSPACE_NAVIGATION.system.map(renderNavigationItem)}
-            </div>
-          </SidebarSection>
         </nav>
         <div ref={setChatSidebarHost} className="sidebar-conversations" aria-label={t("chat.projects")} />
         </div>
         <div className="sidebar-footer user-footer">
-          {userMenuOpen && (
-            <div ref={userMenuRef} className="user-menu" data-native-menu-source={nativeUserMenu}>
+          {userMenuPresence.mounted && (
+            <div ref={userMenuRef} className="user-menu" data-state={userMenuPresence.phase} data-native-menu-source={nativeUserMenu}>
               <div className="user-menu-email">◎ {marketingUser?.email ?? "未登录"}</div>
               <button onClick={() => { setActiveTab("account"); setUserMenuOpen(false); }}>个人账户</button>
               <button onClick={() => { navigateTab("settings"); setUserMenuOpen(false); }}>{t("nav.settings")}</button>
@@ -806,14 +938,28 @@ function AppContent() {
               )}
             </div>
           )}
-          {IS_WINDOWS && <button className="nav-item mobile-bridge-nav" title={`连接手机 · ${mobilePeerState === "direct" ? "P2P 直连" : "服务器保障"}`} onClick={() => setMobileBridgeOpen(true)}><span className="nav-icon"><Smartphone size={17} strokeWidth={1.8} /></span><span className="nav-label">连接手机</span></button>}
-          <button className="user-card" onClick={() => setUserMenuOpen((value) => !value)}>
-            <span className="user-avatar">{userInitial}</span>
-            <span className="user-card-text">
-              <strong>{marketingUser?.name || "登录账号"}</strong>
-              <small>{marketingUser ? marketingUser.userRole : "解锁工作台"}</small>
-            </span>
-          </button>
+          <div className="user-footer-row">
+            <button className="user-card portal-lit spatial-user-card" onClick={() => setUserMenuOpen((value) => !value)}>
+              <span className="user-avatar">{userInitial}</span>
+              <span className="user-card-text">
+                <strong>{marketingUser?.name || "登录账号"}</strong>
+                <small>{marketingUser ? marketingUser.userRole : "解锁工作台"}</small>
+              </span>
+            </button>
+            {IS_WINDOWS && (
+              <button
+                type="button"
+                className={`mobile-bridge-icon-btn portal-lit ${mobileConnected ? "is-connected" : "is-disconnected"}`}
+                data-connected={mobileConnected ? "true" : "false"}
+                title={mobileTooltip}
+                aria-label={mobileTooltip}
+                onClick={() => setMobileBridgeOpen(true)}
+              >
+                <Smartphone size={16} strokeWidth={1.9} />
+                <span className="mobile-bridge-status-dot" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
       </aside>
       {mobileBridgeOpen && marketingUser && <MobileBridgeWizard accountId={marketingUser.id} onClose={() => setMobileBridgeOpen(false)} onBound={() => { setMobileBridgeOpen(false); }} onLinksChanged={() => setMobileBridgeRevision(value => value + 1)} />}
@@ -829,7 +975,6 @@ function AppContent() {
                 onFocusChat={() => setActiveTab("chat")}
                 onNavigateTab={(tab, opts) => {
                   if (tab === "skills") navigateTab("skills");
-                  if (tab === "school") navigateTab("school", { schoolSubTab: opts?.schoolSubTab ?? "koi" });
                   if (tab === "harmony-cut") openHarmonyCut({ projectId: opts?.projectId, sessionId: opts?.sessionId });
                 }}
               />
@@ -888,24 +1033,6 @@ function AppContent() {
           {mountedTabs.has("memory") && (
             <div className="tab-panel" hidden={activeTab !== "memory"}>{highLevelUnlocked ? <Memory /> : requireLoginPanel(t("nav.memory"))}</div>
           )}
-          {mountedTabs.has("team") && (
-            <div className="tab-panel" hidden={activeTab !== "team"}>
-              {highLevelUnlocked ? <Pond
-                visible={activeTab === "team"}
-                onNavigateToSchoolKoi={() => navigateTab("experts")}
-              /> : requireLoginPanel(t("nav.market"))}
-            </div>
-          )}
-          {mountedTabs.has("members") && (
-            <div className="tab-panel" hidden={activeTab !== "members"}>
-              {highLevelUnlocked ? <SchoolPage initialSubTab={schoolSubTab} /> : requireLoginPanel(t("nav.market"))}
-            </div>
-          )}
-          {mountedTabs.has("experts") && (
-            <div className="tab-panel" hidden={activeTab !== "experts"}>
-              {highLevelUnlocked ? <SchoolPage initialSubTab="koi" /> : requireLoginPanel(t("nav.market"))}
-            </div>
-          )}
           {mountedTabs.has("skills") && (
             <div className="tab-panel" hidden={activeTab !== "skills"}>
               {highLevelUnlocked ? <Skills onNavigateTab={() => setActiveTab("chat")} /> : requireLoginPanel(t("nav.market"))}
@@ -914,13 +1041,13 @@ function AppContent() {
           {mountedTabs.has("scheduler") && (
             <div className="tab-panel" hidden={activeTab !== "scheduler"}>{highLevelUnlocked ? <Scheduler focusedTaskId={schedulerFocus} /> : requireLoginPanel(t("nav.scheduler"))}</div>
           )}
-          {mountedTabs.has("task-center") && <div className="tab-panel" hidden={activeTab !== "task-center"}><TaskCenter key={marketingUser?.id ?? "local"} sessionActivity={sessionActivity} onNavigate={navigateTask} /></div>}
+          {mountedTabs.has("task-center") && <div className="tab-panel" hidden={activeTab !== "task-center"}><TaskCenter key={marketingUser?.id ?? "local"} sessionActivity={sessionActivity} onNavigate={navigateTask} focusedSchedulerTaskId={schedulerFocus} schedulerFocusNonce={schedulerFocusNonce} /></div>}
           {mountedTabs.has("workflows") && <div className="tab-panel" hidden={activeTab !== "workflows"}><WorkflowTemplates onUse={useDeliveryTemplate} /></div>}
           {mountedTabs.has("settings") && (
             <div className="tab-panel" hidden={activeTab !== "settings"} data-settings-section={settingsSection}>
               <Settings
                 theme={theme}
-                setTheme={setTheme}
+                setTheme={selectTheme}
                 initialSection={settingsSection}
                 onOpenTools={() => navigateTab("tools")}
               />
@@ -931,7 +1058,7 @@ function AppContent() {
           )}
         </Suspense>
       </main>
-      {searchOpen && <Suspense fallback={null}><CommandPalette key={marketingUser?.id ?? "local"} open onClose={() => setSearchOpen(false)} onNavigate={navigateSearch} /></Suspense>}
+      {searchOpen && <Suspense fallback={null}><CommandPalette key={marketingUser?.id ?? "local"} open onClose={() => setSearchOpen(false)} onNavigate={navigateSearch} quickActions={paletteQuickActions} /></Suspense>}
       <Toaster />
       {accountSyncPrompt && IS_MACOS && isTauri() && (
         <ConfirmDialog
@@ -967,7 +1094,16 @@ function AppContent() {
           </section>
         </div>
       )}
-    </div>
+    </div>,
+    {
+      runningCount: runningSessionsCount,
+      colorMode,
+      sidebarCollapsed,
+      onOpenCommandPalette: () => setSearchOpen(true),
+      onOpenTasks: () => navigateTab("task-center"),
+      onToggleColorMode: toggleColorMode,
+      onToggleSidebar: () => setSidebarCollapsed((value) => !value),
+    }
   );
 }
 
@@ -984,11 +1120,7 @@ export default function App() {
   }
   return (
     <Provider store={store}>
-      <div className="desktop-window">
-        {IS_MACOS && <NativeUpdateBridge />}
-        {IS_WINDOWS && <WindowTitlebar />}
-        <div className="desktop-window-content"><AppContent /></div>
-      </div>
+      <AppContent />
     </Provider>
   );
 }

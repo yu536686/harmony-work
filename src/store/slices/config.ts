@@ -29,7 +29,16 @@ export const memorySlice = createSlice({
       state.memories = action.payload;
     },
     addMemory: (state, action: PayloadAction<Memory>) => {
-      state.memories.unshift(action.payload);
+      const idx = state.memories.findIndex((m) => m.id === action.payload.id);
+      if (idx >= 0) {
+        state.memories[idx] = action.payload;
+      } else {
+        state.memories.unshift(action.payload);
+      }
+    },
+    updateMemory: (state, action: PayloadAction<Memory>) => {
+      const idx = state.memories.findIndex((m) => m.id === action.payload.id);
+      if (idx >= 0) state.memories[idx] = action.payload;
     },
     removeMemory: (state, action: PayloadAction<string>) => {
       state.memories = state.memories.filter((m) => m.id !== action.payload);

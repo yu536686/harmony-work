@@ -1,3 +1,4 @@
+import PortalButton from "../PortalEffects/PortalButton";
 import { useEffect, useMemo, useState } from "react";
 import { useDispatch } from "react-redux";
 import { useTranslation } from "react-i18next";
@@ -348,7 +349,7 @@ export default function Onboarding({ onComplete }: Props) {
       </button>
       <div style={{ maxWidth: 520, width: "100%" }}>
         {step === "welcome" && (
-          <div style={{ textAlign: "center" }}>
+          <div className="portal-welcome" style={{ textAlign: "center" }}>
             <img src={PRODUCT_BRAND.iconPath} alt="" aria-hidden="true" style={{ width: 96, height: 96, objectFit: "contain", borderRadius: 24, marginBottom: 18 }} />
             <h1 style={{ fontSize: 28, fontWeight: 700, color: "var(--text-primary)", marginBottom: 12 }}>
               {t("onboarding.welcomeTitle")}
@@ -356,9 +357,9 @@ export default function Onboarding({ onComplete }: Props) {
             <p style={{ color: "var(--text-secondary)", marginBottom: 32, lineHeight: 1.7 }}>
               {t("onboarding.welcomeDesc")}
             </p>
-            <button className="btn btn-primary" style={{ padding: "12px 32px", fontSize: 16 }} onClick={() => setStep("provider")}>
+            <PortalButton metal className="btn btn-primary" style={{ padding: "12px 32px", fontSize: 16 }} onClick={() => setStep("provider")}>
               {t("onboarding.getStarted")}
-            </button>
+            </PortalButton>
           </div>
         )}
 
@@ -540,7 +541,7 @@ export default function Onboarding({ onComplete }: Props) {
         )}
 
         {step === "done" && (
-          <div style={{ textAlign: "center" }}>
+          <div className="portal-welcome" style={{ textAlign: "center" }}>
             <div style={{ fontSize: 64, marginBottom: 16 }}>OK</div>
             <h2 style={{ fontSize: 22, fontWeight: 600, color: "var(--text-primary)", marginBottom: 12 }}>
               {t("onboarding.doneTitle")}

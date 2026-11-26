@@ -166,6 +166,21 @@ export type AgentEventType =
       };
     }
   | { type: "done"; total_input_tokens: number; total_output_tokens: number }
+  | { type: "turn_steered"; content: string }
+  | {
+      type: "user_input_request";
+      request_id: string;
+      questions: Array<{
+        id: string;
+        header?: string;
+        question: string;
+        multiSelect?: boolean;
+        isOther?: boolean;
+        isSecret?: boolean;
+        options?: Array<{ label: string; description?: string }> | null;
+      }>;
+    }
+  | { type: "user_input_resolved"; request_id: string }
   | { type: "cancelled" }
   | { type: "error"; message: string }
   | {
@@ -244,6 +259,14 @@ export const chatApi = {
       clearPlan: options?.clearPlan ?? true,
     });
   },
+  steer: (sessionId: string, content: string) =>
+    invoke<boolean>("codex_chat_steer", { sessionId, content }),
+  respondUserInput: (
+    requestId: string,
+    answers: Record<string, { answers: string[] }>,
+    cancelled = false,
+  ) =>
+    invoke<void>("codex_respond_user_input", { requestId, answers, cancelled }),
   cancel: (sessionId: string) =>
     invoke<void>("codex_chat_cancel", { sessionId }),
   getExecutionHistory: (sessionId: string, limit = 500) =>

@@ -3,7 +3,7 @@ pub mod secrets;
 pub mod settings;
 #[cfg(target_os = "macos")]
 mod upgrade;
-mod vector;
+pub mod vector;
 
 pub use db::Database;
 pub use settings::{Settings, SkillEvolutionSettings};

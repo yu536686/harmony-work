@@ -58,6 +58,16 @@ pub enum WorkBuddyEvent {
     PermissionResolved {
         request_id: String,
     },
+    UserInputRequest {
+        request_id: String,
+        questions: Value,
+    },
+    UserInputResolved {
+        request_id: String,
+    },
+    TurnSteered {
+        content: String,
+    },
     ContextUsage {
         estimated_input_tokens: u32,
         total_input_budget: u32,
@@ -163,6 +173,17 @@ impl CodexEventAdapter {
     }
 
     pub fn adapt_request(&self, request: &RpcRequest) -> Option<WorkBuddyEvent> {
+        if request.method == "item/tool/requestUserInput" {
+            let questions = request
+                .params
+                .get("questions")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            return Some(WorkBuddyEvent::UserInputRequest {
+                request_id: value_id(&request.id),
+                questions,
+            });
+        }
         let (tool_name, tool_input, description, allow_for_session) = if request.method
             == "mcpServer/elicitation/request"
         {
@@ -253,6 +274,11 @@ impl CodexEventAdapter {
         let Some((id, name)) = tool_identity(item) else {
             return Vec::new();
         };
+        if name == "update_task_plan" {
+            return extract_mcp_task_plan(item)
+                .map(|items| vec![WorkBuddyEvent::PlanUpdate { items }])
+                .unwrap_or_default();
+        }
         vec![WorkBuddyEvent::ToolStart {
             id,
             name,
@@ -267,6 +293,11 @@ impl CodexEventAdapter {
         let Some((id, name)) = tool_identity(item) else {
             return Vec::new();
         };
+        if name == "update_task_plan" {
+            return extract_mcp_task_plan(item)
+                .map(|items| vec![WorkBuddyEvent::PlanUpdate { items }])
+                .unwrap_or_default();
+        }
         let status_failed = matches!(
             item.get("status").and_then(Value::as_str),
             Some("failed" | "declined")
@@ -371,6 +402,53 @@ impl CodexEventAdapter {
                     .to_string(),
             }],
         }
+    }
+}
+
+fn extract_mcp_task_plan(item: &Value) -> Option<Vec<WorkBuddyPlanItem>> {
+    let args = match item.get("arguments") {
+        Some(Value::Object(map)) => Some(Value::Object(map.clone())),
+        Some(Value::String(raw)) => serde_json::from_str::<Value>(raw).ok(),
+        _ => None,
+    }?;
+    let steps = args
+        .get("steps")
+        .or_else(|| args.get("plan"))
+        .and_then(Value::as_array)?;
+    let items: Vec<WorkBuddyPlanItem> = steps
+        .iter()
+        .enumerate()
+        .filter_map(|(index, step)| {
+            let content = step
+                .get("content")
+                .or_else(|| step.get("step"))
+                .and_then(Value::as_str)?
+                .trim()
+                .to_string();
+            if content.is_empty() {
+                return None;
+            }
+            let status = match step
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("pending")
+            {
+                "in_progress" | "inProgress" => "in_progress",
+                "completed" => "completed",
+                "cancelled" => "cancelled",
+                _ => "pending",
+            };
+            Some(WorkBuddyPlanItem {
+                id: format!("step-{}", index + 1),
+                content: sanitize_text(&content),
+                status: status.to_string(),
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        None
+    } else {
+        Some(items)
     }
 }
 

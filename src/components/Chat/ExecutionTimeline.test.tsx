@@ -41,13 +41,18 @@ const model = (overrides: Partial<TurnExecutionModel> = {}): TurnExecutionModel 
 });
 
 describe("ExecutionTimeline", () => {
-  it("呈现明确状态，完成步骤默认折叠且可展开", async () => {
+  it("执行中仅展示当前单步滚轮，手动展开后才显示全部步骤并支持切换详情", async () => {
     const onToggleStep = vi.fn();
     const current = model();
     const { rerender } = render(
       <ExecutionTimeline model={current} onToggleStep={onToggleStep} />,
     );
 
+    // Default collapsed ticker shows active step only, not stacked previous steps
+    expect(screen.getByText("npm test -- --run")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /读取文件/ })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "展开全部执行步骤" }));
     expect(screen.getAllByLabelText("已完成").length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText("执行中").length).toBeGreaterThan(0);
     expect(screen.queryByText("E:/workspace/materials")).not.toBeInTheDocument();
@@ -69,10 +74,11 @@ describe("ExecutionTimeline", () => {
     expect(screen.getByText("E:/workspace/materials")).toBeVisible();
   });
 
-  it("allows a keyboard user to expand a completed step", async () => {
+  it("allows a keyboard user to expand steps and toggle a completed step", async () => {
     const onToggleStep = vi.fn();
     render(<ExecutionTimeline model={model()} onToggleStep={onToggleStep} />);
 
+    await userEvent.click(screen.getByRole("button", { name: "展开全部执行步骤" }));
     const step = screen.getByRole("button", { name: /读取文件/ });
     step.focus();
     await userEvent.keyboard("{Enter}");
@@ -105,26 +111,39 @@ describe("ExecutionTimeline", () => {
     expect(screen.queryByText("不应显示的隐藏推理")).not.toBeInTheDocument();
   });
 
-  it("成功时收起工具步骤，但可查看；失败仍显示失败步骤", async () => {
+  it("成功与失败均默认收起细粒度步骤详情，按需展开查看", async () => {
     const options = { onToggleStep: vi.fn() };
-    const steps = model().steps.map((step) => ({ ...step, state: "completed" as const }));
+    const steps = model().steps.map((step) => ({ ...step, state: "completed" as const, expanded: false }));
     const { rerender } = render(<ExecutionTimeline {...options} model={model({ state: "completed", steps, plan: [] })} />);
     expect(screen.queryByRole("button", { name: /读取文件/ })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "已完成 2 个步骤" }));
+    await userEvent.click(screen.getByRole("button", { name: /已完成 2 个步骤/ }));
     expect(screen.getByRole("button", { name: /读取文件/ })).toBeVisible();
 
     rerender(<ExecutionTimeline {...options} model={model({
       state: "failed",
-      steps: [{ ...steps[0], state: "failed", expanded: true, isError: true, result: "文件不存在" }],
+      steps: [{ ...steps[0], state: "failed", expanded: false, isError: true, result: "文件不存在" }],
       plan: [],
     })} />);
-    expect(screen.getByText("文件不存在")).toBeVisible();
+    // 默认收起，不自动刷屏展示失败详情
+    expect(screen.queryByText("文件不存在")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "展开全部执行步骤" }));
+    expect(screen.getByRole("button", { name: /读取文件/ })).toBeVisible();
+    expect(screen.queryByText("文件不存在")).not.toBeInTheDocument();
   });
 
-  it("流式摘要在当前轮次保持展开并标记正在思考", () => {
+  it("多步骤任务在执行中直接展示中文任务规划卡片，细化步骤按需展开", () => {
+    render(<ExecutionTimeline model={model()} onToggleStep={vi.fn()} />);
+    expect(screen.getByText("读取并整理素材")).toBeVisible();
+    expect(screen.getByText("生成并验证")).toBeVisible();
+    expect(screen.getByText("正在运行构建与校验")).toBeVisible();
+  });
+
+  it("流式思考在无工具步骤时于滚动条显示正在思考，展开后展示思考全文", async () => {
     render(
       <ExecutionTimeline
         model={model({
+          steps: [],
+          plan: [],
           reasoning: [
             {
               id: "reasoning-1",
@@ -138,14 +157,44 @@ describe("ExecutionTimeline", () => {
       />,
     );
 
-    expect(screen.getByText("正在对比参考素材")).toBeVisible();
     expect(screen.getByLabelText("正在思考")).toBeVisible();
+    expect(screen.getByText("正在对比参考素材")).toBeVisible();
   });
 
   it("空闲且没有内容时不渲染占位面板", () => {
     const { container } = render(
       <ExecutionTimeline
         model={model({ state: "idle", plan: [], steps: [], reasoning: [] })}
+        onToggleStep={vi.fn()}
+      />,
+    );
+
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("模型未调用规划工具但步骤达到 3 步以上时，自动归纳中文阶段卡片", () => {
+    render(
+      <ExecutionTimeline
+        model={model({
+          plan: [],
+          steps: [
+            { id: "s1", kind: "tool", name: "harmony_web_search", state: "completed", summary: "OMEGA 星座", input: { query: "OMEGA 星座" }, expanded: false },
+            { id: "s2", kind: "tool", name: "browser_navigate", state: "completed", summary: "https://example.com", input: { url: "https://example.com" }, expanded: false },
+            { id: "s3", kind: "tool", name: "shell", state: "running", summary: "", input: { command: "python -c \"wb.save('out.xlsx')\"" }, expanded: false },
+          ],
+        })}
+        onToggleStep={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("联网检索与查证资料")).toBeVisible();
+    expect(screen.getByText("浏览页面核验细节")).toBeVisible();
+    expect(screen.getByText("生成并保存交付成果")).toBeVisible();
+  });
+
+    it("简单对话已完成且无工具步骤或计划时不残留执行中转圈条", () => {
+    const { container } = render(
+      <ExecutionTimeline
+        model={model({ state: "completed", plan: [], steps: [], reasoning: [] })}
         onToggleStep={vi.fn()}
       />,
     );

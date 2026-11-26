@@ -1,11 +1,22 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
+import { listen } from "@tauri-apps/api/event";
+import { Brain, Check, Edit3, Lock, RefreshCw, Search, Sparkles, Trash2, Users, X } from "lucide-react";
 import { RootState, memoryActions } from "../../store";
-import { memoryApi, schedulerApi, ScheduledTask } from "../../services/tauri";
+import { memoryApi, schedulerApi, ScheduledTask, type Memory as MemoryItem, type MemoryHealth, type MemoryVisibility } from "../../services/tauri";
 import ConfirmDialog from "../ConfirmDialog";
+import "./Memory.css";
 
 const MEMORY_CONSOLIDATION_NAME = "Memory Consolidation";
+
+const KIND_OPTIONS: Array<{ value: string; labelKey: string }> = [
+  { value: "preference", labelKey: "memory.kindPreference" },
+  { value: "fact", labelKey: "memory.kindFact" },
+  { value: "decision", labelKey: "memory.kindDecision" },
+  { value: "error_learned", labelKey: "memory.kindErrorLearned" },
+  { value: "open_item", labelKey: "memory.kindOpenItem" },
+];
 
 const KIND_LABELS: Record<string, string> = {
   fact: "memory.kindFact",
@@ -20,51 +31,139 @@ function formatTs(iso?: string | null): string {
   return new Date(iso).toLocaleString();
 }
 
-export default function Memory() {
+export interface MemoryProps {
+  embedded?: boolean;
+  hidePageHeader?: boolean;
+}
+
+export default function Memory({ embedded = false, hidePageHeader = false }: MemoryProps = {}) {
   const { t } = useTranslation();
   const dispatch = useDispatch();
   const { memories } = useSelector((s: RootState) => s.memory);
+
+  const [health, setHealth] = useState<MemoryHealth | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState<string>("all");
+  const [visibilityFilter, setVisibilityFilter] = useState<"all" | MemoryVisibility>("all");
+
   const [newContent, setNewContent] = useState("");
   const [newCategory, setNewCategory] = useState("general");
+  const [newKind, setNewKind] = useState("preference");
+  const [newVisibility, setNewVisibility] = useState<MemoryVisibility>("private");
   const [adding, setAdding] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editContent, setEditContent] = useState("");
+  const [editCategory, setEditCategory] = useState("general");
+  const [editKind, setEditKind] = useState("fact");
+  const [editVisibility, setEditVisibility] = useState<MemoryVisibility>("private");
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [rebuilding, setRebuilding] = useState(false);
+  const [cleaningPolluted, setCleaningPolluted] = useState(false);
   const [dreamTask, setDreamTask] = useState<ScheduledTask | null>(null);
   const [consolidating, setConsolidating] = useState(false);
-  const [dreamMsg, setDreamMsg] = useState<string | null>(null);
+
+  const loadMemories = useCallback(async () => {
+    try {
+      const res = await memoryApi.list();
+      dispatch(memoryActions.setMemories(res.memories));
+      setHealth(res.health ?? null);
+    } catch (e) {
+      setError(t("memory.failedLoad", { error: String(e) }));
+    }
+  }, [dispatch, t]);
 
   const loadDreamStatus = useCallback(async () => {
     try {
       const { tasks } = await schedulerApi.list();
-      const found =
-        tasks.find((task) => task.name === MEMORY_CONSOLIDATION_NAME) ?? null;
+      const found = tasks.find((task) => task.name === MEMORY_CONSOLIDATION_NAME) ?? null;
       setDreamTask(found);
+      if (found?.last_run_status === "running") {
+        setConsolidating(true);
+      }
     } catch {
       setDreamTask(null);
     }
   }, []);
 
   useEffect(() => {
-    memoryApi
-      .list()
-      .then(({ memories: list }) => {
-        dispatch(memoryActions.setMemories(list));
-      })
-      .catch((e) => setError(t("memory.failedLoad", { error: String(e) })));
-    loadDreamStatus();
-  }, [dispatch, t, loadDreamStatus]);
+    void loadMemories();
+    void loadDreamStatus();
+  }, [loadMemories, loadDreamStatus]);
+
+  // Listen for live Memory Consolidation completion events and auto-refresh list
+  useEffect(() => {
+    if (!dreamTask?.id) return;
+    let active = true;
+    const unlistenPromise = listen<{ status?: string; error?: string }>(
+      `task_status_${dreamTask.id}`,
+      (event) => {
+        if (!active) return;
+        const status = event.payload?.status;
+        if (status === "running") {
+          setConsolidating(true);
+          setError(null);
+        } else {
+          setConsolidating(false);
+          void loadMemories();
+          void loadDreamStatus();
+          if (status === "success") {
+            setError(null);
+            setNotice("记忆整理已完成，已刷新最新记忆列表。");
+          } else if (status === "no_change") {
+            setError(null);
+            setNotice(t("memory.dreamNoChange"));
+          } else if (status === "failed") {
+            setNotice(null);
+            setError(event.payload?.error ? `记忆整理失败：${event.payload.error}` : "记忆整理失败");
+          }
+        }
+      },
+    );
+    return () => {
+      active = false;
+      void unlistenPromise.then((fn) => fn()).catch(() => {});
+    };
+  }, [dreamTask?.id, loadMemories, loadDreamStatus, t]);
+
+  const filteredMemories = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return memories.filter((m) => {
+      if (kindFilter !== "all" && (m.kind ?? "fact") !== kindFilter) return false;
+      const vis = m.visibility ?? "private";
+      if (visibilityFilter !== "all" && vis !== visibilityFilter) return false;
+      if (!q) return true;
+      return (
+        m.content.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q) ||
+        (m.kind ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [memories, searchQuery, kindFilter, visibilityFilter]);
 
   const handleAdd = async () => {
     if (!newContent.trim()) return;
     setAdding(true);
     setError(null);
+    setNotice(null);
     try {
-      const memory = await memoryApi.add(newContent.trim(), newCategory);
+      const memory = await memoryApi.add(
+        newContent.trim(),
+        newCategory.trim() || "general",
+        0.85,
+        newKind,
+        newVisibility,
+      );
       dispatch(memoryActions.addMemory(memory));
       setNewContent("");
       setShowAdd(false);
+      void loadMemories();
     } catch (e) {
       setError(t("memory.failedAdd", { error: String(e) }));
     } finally {
@@ -72,10 +171,52 @@ export default function Memory() {
     }
   };
 
+  const beginEdit = (m: MemoryItem) => {
+    setEditingId(m.id);
+    setEditContent(m.content);
+    setEditCategory(m.category);
+    setEditKind(m.kind ?? "fact");
+    setEditVisibility(m.visibility ?? "private");
+    setError(null);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingId || !editContent.trim()) return;
+    setSavingEdit(true);
+    setError(null);
+    try {
+      const updated = await memoryApi.update(editingId, {
+        content: editContent.trim(),
+        category: editCategory.trim() || "general",
+        kind: editKind,
+        visibility: editVisibility,
+      });
+      dispatch(memoryActions.updateMemory(updated));
+      setEditingId(null);
+      void loadMemories();
+    } catch (e) {
+      setError(`更新记忆失败：${String(e)}`);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleToggleVisibility = async (m: MemoryItem) => {
+    const nextVis: MemoryVisibility = (m.visibility ?? "private") === "work_shared" ? "private" : "work_shared";
+    try {
+      const updated = await memoryApi.update(m.id, { visibility: nextVis });
+      dispatch(memoryActions.updateMemory(updated));
+      void loadMemories();
+    } catch (e) {
+      setError(`切换可见范围失败：${String(e)}`);
+    }
+  };
+
   const handleDelete = async (id: string) => {
     try {
       await memoryApi.delete(id);
       dispatch(memoryActions.removeMemory(id));
+      void loadMemories();
     } catch (e) {
       setError(t("memory.failedDelete", { error: String(e) }));
     }
@@ -86,6 +227,7 @@ export default function Memory() {
     try {
       await memoryApi.clear();
       dispatch(memoryActions.setMemories([]));
+      void loadMemories();
     } catch (e) {
       setError(t("memory.failedClear", { error: String(e) }));
     } finally {
@@ -94,26 +236,85 @@ export default function Memory() {
     }
   };
 
-  const handleRunDream = async () => {
-    setConsolidating(true);
-    setDreamMsg(null);
+  const handleRebuildEmbeddings = async () => {
+    setRebuilding(true);
     setError(null);
+    setNotice(null);
     try {
-      await memoryApi.runConsolidationNow();
-      setDreamMsg(t("memory.dreamStarted"));
-      await loadDreamStatus();
+      const res = await memoryApi.rebuildEmbeddings();
+      await loadMemories();
+      if (res.failed > 0) {
+        setNotice(`向量索引更新完成：成功 ${res.indexed} 条，失败 ${res.failed} 条。`);
+      } else if (res.total_missing === 0) {
+        setNotice("所有记忆均已完成向量索引。");
+      } else {
+        setNotice(`已成功为 ${res.indexed} 条记忆建立语义向量索引。`);
+      }
     } catch (e) {
-      setError(t("memory.dreamFailed", { error: String(e) }));
+      setError(`重建向量索引失败：${String(e)}`);
     } finally {
-      setConsolidating(false);
+      setRebuilding(false);
     }
   };
 
+  const handleCleanupPolluted = async () => {
+    setCleaningPolluted(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await memoryApi.cleanupPolluted();
+      await loadMemories();
+      setNotice(`已清理 ${res.removed} 条历史系统巡检误存记忆。`);
+    } catch (e) {
+      setError(`清理旧记忆失败：${String(e)}`);
+    } finally {
+      setCleaningPolluted(false);
+    }
+  };
+
+  const handleRunDream = async () => {
+    setConsolidating(true);
+    setNotice(null);
+    setError(null);
+    try {
+      await memoryApi.runConsolidationNow();
+      setNotice("记忆整理任务已启动，完成后将自动刷新列表…");
+      await loadDreamStatus();
+    } catch (e) {
+      setConsolidating(false);
+      setError(t("memory.dreamFailed", { error: String(e) }));
+    }
+  };
+
+  const embeddedReady = health ? health.embedded >= health.total && health.total > 0 : false;
+  const missingEmbeddings = health ? Math.max(0, health.total - health.embedded) : 0;
+
   return (
-    <div className="page">
-      <div className="page-header">
-        <h1 className="page-title">💡 {t("memory.title")}</h1>
-        <div className="page-header-actions">
+    <div className={embedded ? "memory-embedded" : "page"}>
+      {!hidePageHeader ? (
+        <div className="page-header">
+          <h1 className="page-title">{t("memory.title")}</h1>
+          <div className="page-header-actions">
+            {memories.length > 0 && (
+              <button
+                type="button"
+                className="btn-header btn-header-danger"
+                onClick={() => setConfirmClearOpen(true)}
+              >
+                {t("memory.clearAll")}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-header btn-header-primary"
+              onClick={() => setShowAdd(!showAdd)}
+            >
+              {t("memory.addMemory")}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="memory-embedded-actions" style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 14 }}>
           {memories.length > 0 && (
             <button
               type="button"
@@ -128,66 +329,130 @@ export default function Memory() {
             className="btn-header btn-header-primary"
             onClick={() => setShowAdd(!showAdd)}
           >
-            + {t("memory.addMemory")}
+            {t("memory.addMemory")}
           </button>
         </div>
-      </div>
+      )}
 
-      <div className="page-body">
-        <div
-          className="card"
-          style={{
-            marginBottom: 20,
-            borderLeft: "3px solid #9b59b6",
-            background: "rgba(155, 89, 182, 0.06)",
-          }}
-        >
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>
-                🌙 {t("memory.dreamTitle")}
-              </div>
-              <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0, lineHeight: 1.5 }}>
-                {t("memory.dreamDesc")}
-              </p>
-              <div style={{ marginTop: 10, fontSize: 12, color: "var(--text-muted)", display: "flex", flexWrap: "wrap", gap: 12 }}>
-                <span>
-                  {t("memory.dreamSchedule")}: {dreamTask?.cron_expression ?? "0 4 * * *"}
-                </span>
-                <span>
-                  {t("memory.dreamLastRun")}: {formatTs(dreamTask?.last_run_at)}
-                </span>
-                <span>
-                  {t("memory.dreamRunCount")}: {dreamTask?.run_count ?? 0}
-                </span>
-                {dreamTask?.last_run_status && (
-                  <span>
-                    {t("memory.dreamLastStatus")}: {dreamTask.last_run_status === "no_change" ? t("memory.dreamNoChange") : dreamTask.last_run_status}
-                  </span>
-                )}
-              </div>
-              {dreamMsg && (
-                <div style={{ marginTop: 8, fontSize: 12, color: "#28a745" }}>{dreamMsg}</div>
+      <div className={embedded ? "memory-embedded-body" : "page-body"}>
+        <div className="memory-overview-grid">
+          <div className="memory-overview-card">
+            <div className="memory-overview-head">
+              <span className="memory-overview-title">
+                <Brain size={15} />
+                记忆索引与分层状态
+              </span>
+              {health && health.embedding_model && (
+                <button
+                  type="button"
+                  className="memory-icon-action"
+                  onClick={handleRebuildEmbeddings}
+                  disabled={rebuilding}
+                  title="为未建向量的记忆补建语义向量索引"
+                >
+                  <RefreshCw size={12} className={rebuilding ? "spin" : ""} />
+                  {rebuilding ? "索引中…" : missingEmbeddings > 0 ? `补建向量 (${missingEmbeddings})` : "刷新索引"}
+                </button>
               )}
             </div>
-            <button
-              type="button"
-              className="btn-header btn-header-primary"
-              onClick={handleRunDream}
-              disabled={consolidating}
-            >
-              {consolidating ? t("memory.dreamRunning") : t("memory.dreamRunNow")}
-            </button>
+            <div className="memory-metrics-row">
+              <span className="memory-metric-pill memory-metric-pill--violet">
+                共 {health?.total ?? memories.length} 条记忆
+              </span>
+              <span className="memory-metric-pill">
+                <Lock size={11} /> 仅私密 {health?.private_count ?? memories.filter((m) => (m.visibility ?? "private") !== "work_shared").length}
+              </span>
+              <span className="memory-metric-pill memory-metric-pill--ok">
+                <Users size={11} /> 群聊工作共享 {health?.work_shared ?? memories.filter((m) => m.visibility === "work_shared").length}
+              </span>
+            </div>
+            <div className="memory-metrics-row">
+              {health?.embedding_model ? (
+                <span className={`memory-metric-pill ${embeddedReady ? "memory-metric-pill--ok" : "memory-metric-pill--warn"}`}>
+                  语义向量：{health.embedded}/{health.total} · {health.embedding_model}
+                </span>
+              ) : (
+                <span className="memory-metric-pill memory-metric-pill--warn">
+                  未选择 Embedding 模型（当前使用多词关键词检索）
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="memory-overview-card memory-overview-card--dream">
+            <div className="memory-overview-head">
+              <span className="memory-overview-title">
+                <Sparkles size={15} />
+                自动记忆整理（Dream）
+              </span>
+              <button
+                type="button"
+                className="btn-header btn-header-primary"
+                onClick={handleRunDream}
+                disabled={consolidating}
+              >
+                {consolidating ? t("memory.dreamRunning") : t("memory.dreamRunNow")}
+              </button>
+            </div>
+            <p style={{ fontSize: 12.5, color: "var(--text-secondary)", margin: 0, lineHeight: 1.5 }}>
+              长对话结束后自动轻量沉淀，并按本地时间每日 04:00 定期整理；支持主对话自动召回与企微群聊分身工作记忆隔离。
+            </p>
+            <div className="memory-metrics-row">
+              <span>定时：{dreamTask?.cron_expression ?? "0 4 * * *"}（本地时间）</span>
+              <span>上次：{formatTs(dreamTask?.last_run_at)}</span>
+              <span>累计：{dreamTask?.run_count ?? 0} 次</span>
+              {dreamTask?.last_run_status && (
+                <span>
+                  状态：{dreamTask.last_run_status === "no_change" ? t("memory.dreamNoChange") : dreamTask.last_run_status}
+                </span>
+              )}
+            </div>
           </div>
         </div>
+
+        {health && health.polluted_heartbeat_count > 0 && (
+          <div className="memory-polluted-banner">
+            <span>
+              检测到 {health.polluted_heartbeat_count} 条由旧版后台巡检自动写入的系统记忆，建议清理以免干扰小亨记忆。
+            </span>
+            <button
+              type="button"
+              className="memory-icon-action"
+              onClick={handleCleanupPolluted}
+              disabled={cleaningPolluted}
+            >
+              {cleaningPolluted ? "清理中…" : "一键清理"}
+            </button>
+          </div>
+        )}
+
+        {notice && (
+          <div
+            style={{
+              padding: "8px 14px",
+              background: "rgba(34, 197, 94, 0.12)",
+              borderLeft: "3px solid #22c55e",
+              color: "#15803d",
+              borderRadius: 8,
+              fontSize: "0.85rem",
+              marginBottom: 12,
+              display: "flex",
+              justifyContent: "space-between",
+            }}
+          >
+            <span>{notice}</span>
+            <button onClick={() => setNotice(null)} style={{ background: "none", border: "none", color: "inherit", cursor: "pointer" }}>✕</button>
+          </div>
+        )}
 
         {error && (
           <div
             style={{
               padding: "8px 14px",
-              background: "rgba(220,53,69,0.15)",
+              background: "rgba(220,53,69,0.14)",
               borderLeft: "3px solid #dc3545",
-              color: "#ff6b6b",
+              color: "#e11d48",
+              borderRadius: 8,
               fontSize: "0.85rem",
               marginBottom: 12,
               display: "flex",
@@ -195,16 +460,12 @@ export default function Memory() {
             }}
           >
             <span>{error}</span>
-            <button
-              onClick={() => setError(null)}
-              style={{ background: "none", border: "none", color: "#ff6b6b", cursor: "pointer" }}
-            >
-              ✕
-            </button>
+            <button onClick={() => setError(null)} style={{ background: "none", border: "none", color: "inherit", cursor: "pointer" }}>✕</button>
           </div>
         )}
+
         {showAdd && (
-          <div className="card" style={{ marginBottom: 20 }}>
+          <div className="card" style={{ marginBottom: 16 }}>
             <div className="form-group">
               <label className="label">{t("memory.content")}</label>
               <textarea
@@ -215,80 +476,217 @@ export default function Memory() {
                 rows={3}
               />
             </div>
-            <div className="form-group">
-              <label className="label">{t("memory.category")}</label>
-              <input
-                className="input"
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value)}
-                placeholder={t("memory.categoryPlaceholder")}
-              />
+            <div className="memory-form-grid">
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="label">记忆类型</label>
+                <select className="input" value={newKind} onChange={(e) => setNewKind(e.target.value)}>
+                  {KIND_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="label">{t("memory.category")}</label>
+                <input
+                  className="input"
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  placeholder={t("memory.categoryPlaceholder")}
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="label">可见范围</label>
+                <select
+                  className="input"
+                  value={newVisibility}
+                  onChange={(e) => setNewVisibility(e.target.value as MemoryVisibility)}
+                >
+                  <option value="private">仅本人私密（桌面/私聊）</option>
+                  <option value="work_shared">工作共享（允许企微群聊分身使用）</option>
+                </select>
+              </div>
             </div>
-            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 12 }}>
               <button className="btn btn-secondary" onClick={() => setShowAdd(false)}>
                 {t("common.cancel")}
               </button>
-              <button className="btn btn-primary" onClick={handleAdd} disabled={adding}>
+              <button className="btn btn-primary" onClick={handleAdd} disabled={adding || !newContent.trim()}>
                 {adding ? t("common.saving") : t("common.save")}
               </button>
             </div>
           </div>
         )}
 
-        {memories.length === 0 ? (
+        <div className="memory-toolbar">
+          <div className="memory-search-wrap">
+            <Search size={14} className="memory-search-icon" />
+            <input
+              type="text"
+              className="memory-search-input"
+              placeholder="搜索记忆内容或分类…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+          <div className="memory-filter-pills">
+            <button
+              type="button"
+              className={`memory-filter-pill ${kindFilter === "all" ? "active" : ""}`}
+              onClick={() => setKindFilter("all")}
+            >
+              全部
+            </button>
+            {KIND_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`memory-filter-pill ${kindFilter === opt.value ? "active" : ""}`}
+                onClick={() => setKindFilter(opt.value)}
+              >
+                {t(opt.labelKey)}
+              </button>
+            ))}
+          </div>
+          <div className="memory-filter-pills">
+            <button
+              type="button"
+              className={`memory-filter-pill ${visibilityFilter === "all" ? "active" : ""}`}
+              onClick={() => setVisibilityFilter("all")}
+            >
+              全范围
+            </button>
+            <button
+              type="button"
+              className={`memory-filter-pill ${visibilityFilter === "private" ? "active" : ""}`}
+              onClick={() => setVisibilityFilter("private")}
+            >
+              仅私密
+            </button>
+            <button
+              type="button"
+              className={`memory-filter-pill ${visibilityFilter === "work_shared" ? "active" : ""}`}
+              onClick={() => setVisibilityFilter("work_shared")}
+            >
+              群聊共享
+            </button>
+          </div>
+        </div>
+
+        {filteredMemories.length === 0 ? (
           <div className="empty-state">
             <div className="empty-state-icon">💡</div>
-            <div className="empty-state-title">{t("memory.noMemories")}</div>
-            <div className="empty-state-desc">{t("memory.noMemoriesDesc")}</div>
+            <div className="empty-state-title">
+              {memories.length === 0 ? t("memory.noMemories") : "没有匹配的记忆"}
+            </div>
+            <div className="empty-state-desc">
+              {memories.length === 0 ? t("memory.noMemoriesDesc") : "尝试清除搜索词或切换筛选条件。"}
+            </div>
           </div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {memories.map((m) => {
+          <div className="memory-list">
+            {filteredMemories.map((m) => {
               const kindKey = KIND_LABELS[m.kind ?? "fact"] ?? "memory.kindFact";
+              const isShared = m.visibility === "work_shared";
+              const isEditing = editingId === m.id;
               return (
-                <div key={m.id} className="card memory-item">
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "flex-start",
-                      gap: 12,
-                    }}
-                  >
-                    <div style={{ flex: 1 }}>
-                      <p style={{ color: "var(--text-primary)", marginBottom: 8 }}>{m.content}</p>
-                      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                        <span className="badge badge-info">{m.category}</span>
-                        <span className="badge" style={{ background: "rgba(155,89,182,0.15)", color: "#9b59b6" }}>
-                          {t(kindKey)}
-                        </span>
-                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          {t("memory.confidence", { value: Math.round(m.confidence * 100) })}
-                        </span>
-                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          {t("memory.updated")}: {new Date(m.updated_at).toLocaleDateString()}
-                        </span>
-                        {m.last_seen_at && (
-                          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                            {t("memory.lastSeen")}: {formatTs(m.last_seen_at)}
-                          </span>
-                        )}
-                        {(m.source_session_id || m.evidence_session_id) && (
-                          <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                            {t("memory.sourceSession")}:{" "}
-                            {(m.evidence_session_id ?? m.source_session_id ?? "").slice(0, 8)}…
-                          </span>
-                        )}
+                <div key={m.id} className="memory-item-card">
+                  {isEditing ? (
+                    <div>
+                      <textarea
+                        className="input"
+                        rows={3}
+                        value={editContent}
+                        onChange={(e) => setEditContent(e.target.value)}
+                        style={{ marginBottom: 10 }}
+                      />
+                      <div className="memory-form-grid">
+                        <select className="input" value={editKind} onChange={(e) => setEditKind(e.target.value)}>
+                          {KIND_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                          ))}
+                        </select>
+                        <input
+                          className="input"
+                          value={editCategory}
+                          onChange={(e) => setEditCategory(e.target.value)}
+                          placeholder={t("memory.categoryPlaceholder")}
+                        />
+                        <select
+                          className="input"
+                          value={editVisibility}
+                          onChange={(e) => setEditVisibility(e.target.value as MemoryVisibility)}
+                        >
+                          <option value="private">仅本人私密</option>
+                          <option value="work_shared">群聊工作共享</option>
+                        </select>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                        <button type="button" className="memory-icon-action" onClick={() => setEditingId(null)}>
+                          <X size={13} /> 取消
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-header btn-header-primary"
+                          onClick={handleSaveEdit}
+                          disabled={savingEdit || !editContent.trim()}
+                        >
+                          <Check size={13} /> {savingEdit ? "保存中…" : "保存"}
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn-header btn-header-danger"
-                      onClick={() => handleDelete(m.id)}
-                    >
-                      {t("common.delete")}
-                    </button>
-                  </div>
+                  ) : (
+                    <div className="memory-item-body">
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <p className="memory-item-content">{m.content}</p>
+                        <div className="memory-item-meta">
+                          <span className="badge" style={{ background: "rgba(139,92,246,0.14)", color: "#7c3aed" }}>
+                            {t(kindKey)}
+                          </span>
+                          <span className="badge badge-info">{m.category}</span>
+                          <button
+                            type="button"
+                            className={`memory-visibility-toggle ${isShared ? "is-shared" : ""}`}
+                            onClick={() => handleToggleVisibility(m)}
+                            title={isShared ? "点击切换为仅本人私密（群聊分身不可见）" : "点击设为工作共享（允许企微群聊分身使用）"}
+                          >
+                            {isShared ? <Users size={11} /> : <Lock size={11} />}
+                            {isShared ? "工作共享" : "仅私密"}
+                          </button>
+                          <span
+                            style={{ fontSize: 11.5, color: "var(--text-muted)", display: "inline-flex", alignItems: "center", gap: 4 }}
+                            title={m.has_embedding ? "已建立语义向量索引" : "待建立语义向量索引"}
+                          >
+                            <span className={`memory-embed-dot ${m.has_embedding ? "is-ready" : ""}`} />
+                            {m.has_embedding ? "已向量化" : "待向量化"}
+                          </span>
+                          <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                            {t("memory.confidence", { value: Math.round(m.confidence * 100) })}
+                          </span>
+                          <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                            {t("memory.updated")}: {new Date(m.updated_at).toLocaleDateString()}
+                          </span>
+                          {m.last_seen_at && (
+                            <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                              {t("memory.lastSeen")}: {formatTs(m.last_seen_at)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="memory-item-actions">
+                        <button type="button" className="memory-icon-action" onClick={() => beginEdit(m)} title="编辑记忆">
+                          <Edit3 size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="memory-icon-action memory-icon-action--danger"
+                          onClick={() => handleDelete(m.id)}
+                          title={t("common.delete")}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -301,10 +699,10 @@ export default function Memory() {
         title={t("memory.clearAll")}
         message={t("memory.confirmClear")}
         confirmLabel={t("memory.clearAll")}
-        cancelLabel={t("common.cancel")}
+        variant="danger"
         loading={clearing}
         onConfirm={handleClearConfirmed}
-        onCancel={() => !clearing && setConfirmClearOpen(false)}
+        onCancel={() => setConfirmClearOpen(false)}
       />
     </div>
   );

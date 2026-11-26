@@ -78,6 +78,10 @@ export const sessionsSlice = createSlice({
       const s = state.sessions.find((s) => s.id === action.payload.id);
       if (s) s.title = action.payload.title;
     },
+    updateSessionStatus: (state, action: PayloadAction<{ id: string; status: string }>) => {
+      const s = state.sessions.find((s) => s.id === action.payload.id);
+      if (s) s.status = action.payload.status;
+    },
     setActiveSession: (state, action: PayloadAction<string | null>) => {
       state.activeSessionId = action.payload;
     },
@@ -644,6 +648,16 @@ export const chatSlice = createSlice({
         // Runtime phases are live-only. Keeping the last "thinking" phase after
         // done/cancel/error makes the activity panel look like it is still running.
         delete state.runStatusBySession[action.payload.sessionId];
+        // Settle any execution timeline still stuck in running/awaiting_approval if the
+        // session finished via broadcast/DB-sync instead of the per-session stream listener.
+        const exec = state.executionBySession[action.payload.sessionId];
+        if (exec && (exec.state === "running" || exec.state === "awaiting_approval")) {
+          state.executionBySession[action.payload.sessionId] = reduceExecutionEvent(exec, {
+            type: "done",
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+          });
+        }
       }
     },
     setSessionOutcome: (state, action: PayloadAction<{ sessionId: string; outcome: "unread" | "error" | null }>) => {

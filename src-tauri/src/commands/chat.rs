@@ -1,7 +1,5 @@
-pub mod collab_trial;
 pub mod curator;
 pub mod debug;
-pub mod fish;
 pub mod gateway;
 pub mod scheduler;
 

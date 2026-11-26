@@ -2306,3 +2306,21 @@
   max-width: 100%;
   padding-left: 20px;
 }
+
+/* Merged mid-turn steer sub-messages inside the main user bubble */
+.user-steer-submessages {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed color-mix(in srgb, var(--text-primary) 14%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.user-steer-subline {
+  font-size: 0.86em;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--text-primary) 78%, transparent);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

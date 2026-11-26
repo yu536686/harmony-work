@@ -12,6 +12,40 @@ const MEMORY_CONSOLIDATION_MARKER: &str = "[template:memory_consolidation]";
 const MEMORY_CONSOLIDATION_DEFAULT_CRON: &str = "0 4 * * *";
 const CONSOLIDATION_MAX_AGE_DAYS: i64 = 30;
 
+fn running_task_registry() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static RUNNING: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    RUNNING.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+struct RunningTaskGuard(String);
+
+impl RunningTaskGuard {
+    fn try_acquire(task_id: &str) -> Option<Self> {
+        let mut guard = running_task_registry().lock().ok()?;
+        if guard.insert(task_id.to_string()) {
+            Some(Self(task_id.to_string()))
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for RunningTaskGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = running_task_registry().lock() {
+            guard.remove(&self.0);
+        }
+    }
+}
+
+fn is_task_running(task_id: &str) -> bool {
+    running_task_registry()
+        .lock()
+        .map(|guard| guard.contains(task_id))
+        .unwrap_or(false)
+}
+
 fn recent_for_consolidation(updated_at: DateTime<Utc>) -> bool {
     let age = Utc::now().signed_duration_since(updated_at);
     age >= Duration::zero() && age <= Duration::days(CONSOLIDATION_MAX_AGE_DAYS)
@@ -43,21 +77,73 @@ fn build_scheduler_session_title(task_name: Option<&str>, task_id: &str) -> Stri
     format!("[定时] {}", title)
 }
 
+fn is_consolidatable_session_source(source: &str) -> bool {
+    let src = source.trim();
+    src.is_empty()
+        || src == "chat"
+        || src == "mobile"
+        || src.starts_with("im_")
+        || src.starts_with("im:")
+}
+
+fn format_session_dialogue_excerpt(db: &Database, session_id: &str, max_msgs: usize, max_chars: usize) -> String {
+    let mut msgs = db.get_messages_latest(session_id, max_msgs as i64).unwrap_or_default();
+    msgs.reverse();
+    let lines: Vec<String> = msgs
+        .into_iter()
+        .filter(|m| m.role == "user" || m.role == "assistant")
+        .filter(|m| !m.content.trim().is_empty())
+        .map(|m| {
+            let role_label = if m.role == "user" { "用户" } else { "小亨" };
+            format!("[{role_label}] {}", trim_preview(&m.content.replace('\n', " "), max_chars))
+        })
+        .collect();
+    if lines.is_empty() {
+        "no messages".to_string()
+    } else {
+        lines.join(" || ")
+    }
+}
+
+fn format_existing_memories_overview(memories: &[crate::store::db::Memory], limit: usize) -> String {
+    let items: Vec<String> = memories
+        .iter()
+        .take(limit)
+        .map(|m| {
+            format!(
+                "- [id={} kind={} vis={} cat={}] {}",
+                m.id,
+                m.kind,
+                m.visibility,
+                m.category,
+                trim_preview(&m.content.replace('\n', " "), 160)
+            )
+        })
+        .collect();
+    if items.is_empty() {
+        "- No stored memories yet".to_string()
+    } else {
+        items.join("\n")
+    }
+}
+
 fn build_memory_consolidation_template() -> String {
     format!(
         "{marker}\n\
          You are running WorkBuddy's background memory consolidation pass.\n\
-         Review the supplied snapshot of recent sessions, task spines, and stored memories.\n\
-         Your job is to preserve only high-signal, durable information.\n\n\
+         Review the supplied snapshot of recent user-assistant dialogues and existing stored memories.\n\
+         Your job is to preserve only high-signal, durable facts, decisions, user preferences, and lessons learned.\n\n\
          Rules:\n\
-         1. Prefer facts, decisions, procedures, user preferences, and durable project context.\n\
-         2. Do not restate routine chatter or ephemeral intermediate steps.\n\
-         3. Before saving, call the WorkBuddy MCP memory_search tool to check for duplicates.\n\
-         4. Save at most 3-5 high-value memories with the WorkBuddy MCP memory_append tool.\n\
-            Do not write a separate memory file or claim a save without a successful tool result.\n\
-            Do not store credentials, private tokens, or transient task progress.\n\
-         5. Only discuss tasks tied to recent sessions in the supplied snapshot.\n\
-         6. Keep the final reply concise: what you consolidated, what you skipped, and any recall/reminder worth showing.\n",
+         1. Focus on durable user preferences, business/work facts, project conventions, architectural decisions, and corrected lessons.\n\
+         2. Ignore routine greetings, one-off lookup chatter, or ephemeral intermediate steps.\n\
+         3. Check existing memories (and call WorkBuddy MCP memory_search if needed) to avoid duplicates.\n\
+         4. If an existing memory changed or became more accurate, call memory_update with its ID instead of duplicating.\n\
+         5. Save at most 3-5 high-value new memories with WorkBuddy MCP memory_append:\n\
+            - Set kind to one of: preference | fact | decision | error_learned | open_item.\n\
+            - Set visibility to work_shared ONLY for shareable work/project knowledge appropriate for the owner's WeCom group work avatar; use private for personal preferences or sensitive context.\n\
+            - Never store credentials, API keys, private tokens, or transient task progress.\n\
+            - Do not claim a save without a successful tool result.\n\
+         6. Keep the final reply concise: what you saved/updated, what you skipped, and any reminder worth noting.\n",
         marker = MEMORY_CONSOLIDATION_MARKER
     )
 }
@@ -86,38 +172,26 @@ fn build_memory_consolidation_snapshot(db: &Database) -> String {
     let task_states = db.list_recent_task_states(100).unwrap_or_default();
     let memories = db.list_memories_for_owner("xiaoheng").unwrap_or_default();
 
-    let recent_sessions = sessions.iter()
-        .filter(|s| s.source != "scheduled_task" && recent_for_consolidation(s.updated_at))
-        .take(6).collect::<Vec<_>>();
+    let recent_sessions = sessions
+        .iter()
+        .filter(|s| is_consolidatable_session_source(&s.source) && recent_for_consolidation(s.updated_at))
+        .take(6)
+        .collect::<Vec<_>>();
     let session_lines = if recent_sessions.is_empty() {
-        "- No recent sessions".to_string()
+        "- No recent user sessions".to_string()
     } else {
         recent_sessions
             .iter()
             .map(|s| {
-                let summary = if s.rolling_summary.trim().is_empty() {
-                    "no rolling summary".to_string()
-                } else {
-                    trim_preview(&s.rolling_summary.replace('\n', " "), 180)
-                };
-                let recent_user_messages = db
-                    .get_messages_latest(&s.id, 8)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|message| message.role == "user")
-                    .rev()
-                    .take(2)
-                    .map(|message| trim_preview(&message.content.replace('\n', " "), 180))
-                    .collect::<Vec<_>>()
-                    .join(" | ");
+                let dialogue = format_session_dialogue_excerpt(db, &s.id, 6, 220);
                 format!(
-                    "- {} [{}] msgs={} status={} summary={} recent_user={}",
+                    "- {} [{}] id={} msgs={} status={} dialogue={}",
                     s.title.clone().unwrap_or_else(|| s.id.clone()),
                     s.source,
+                    s.id,
                     s.message_count,
                     s.status,
-                    summary,
-                    recent_user_messages,
+                    dialogue,
                 )
             })
             .collect::<Vec<_>>()
@@ -125,54 +199,52 @@ fn build_memory_consolidation_snapshot(db: &Database) -> String {
     };
 
     let task_lines = task_states
-            .iter()
-            .filter(|t| recent_for_consolidation(t.updated_at)
+        .iter()
+        .filter(|t| {
+            recent_for_consolidation(t.updated_at)
                 && t.scope_type == "session"
                 && recent_sessions.iter().any(|s| s.id == t.scope_id)
-                && (t.status == "active" || t.status == "completed"))
-            .take(6)
-            .map(|t| {
-                let spine = t.to_task_spine();
-                format!(
-                    "- {}:{} status={} goal={} current_step={} pending={} done={}",
-                    t.scope_type,
-                    t.scope_id,
-                    t.status,
-                    trim_preview(&spine.goal, 80),
-                    trim_preview(&spine.current_step, 80),
-                    spine.pending.len(),
-                    spine.done.len()
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-    let task_lines = if task_lines.is_empty() { "- No recent task spines".to_string() } else { task_lines };
+                && (t.status == "active" || t.status == "completed")
+        })
+        .take(6)
+        .map(|t| {
+            let spine = t.to_task_spine();
+            format!(
+                "- {}:{} status={} goal={} current_step={} pending={} done={}",
+                t.scope_type,
+                t.scope_id,
+                t.status,
+                trim_preview(&spine.goal, 80),
+                trim_preview(&spine.current_step, 80),
+                spine.pending.len(),
+                spine.done.len()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let task_lines = if task_lines.is_empty() {
+        "- No recent task spines".to_string()
+    } else {
+        task_lines
+    };
 
-    let memory_lines = memories
-            .iter()
-            .filter(|m| recent_sessions.iter().any(|s| {
-                m.evidence_session_id.as_deref() == Some(s.id.as_str())
-                    || m.source_session_id.as_deref() == Some(s.id.as_str())
-            }))
-            .take(8)
-            .map(|m| {
-                format!(
-                    "- [{}] {}",
-                    m.category,
-                    trim_preview(&m.content.replace('\n', " "), 160)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-    let memory_lines = if memory_lines.is_empty() {
-        "- No memories linked to recent sessions".to_string()
-    } else { memory_lines };
+    let recent_memory_pool: Vec<_> = memories
+        .iter()
+        .filter(|m| {
+            m.source_session_id.is_none()
+                || recent_sessions
+                    .iter()
+                    .any(|s| m.source_session_id.as_deref() == Some(s.id.as_str()))
+        })
+        .cloned()
+        .collect();
+    let memory_lines = format_existing_memories_overview(&recent_memory_pool, 20);
 
     format!(
         "## Consolidation Snapshot\n\
          ### Recent Sessions\n{session_lines}\n\n\
          ### Task Spine Snapshot\n{task_lines}\n\n\
-         ### Recent Stored Memories\n{memory_lines}\n",
+         ### Existing Stored Memories\n{memory_lines}\n",
         session_lines = session_lines,
         task_lines = task_lines,
         memory_lines = memory_lines
@@ -183,6 +255,11 @@ fn resolve_memory_consolidation_prompt(task_prompt: &str, db: &Database) -> Stri
     if !is_memory_consolidation_prompt(task_prompt) {
         return task_prompt.to_string();
     }
+    if task_prompt.contains("## Session Consolidation Snapshot")
+        || task_prompt.contains("## Consolidation Snapshot")
+    {
+        return task_prompt.to_string();
+    }
     format!(
         "{}\n\n{}",
         build_memory_consolidation_snapshot(db),
@@ -190,113 +267,77 @@ fn resolve_memory_consolidation_prompt(task_prompt: &str, db: &Database) -> Stri
     )
 }
 
-/// Phase 4c — build a focused consolidation snapshot for a single
-/// session. Used by the event-driven consolidation path
-/// ([`trigger_consolidation_for_session`]) so we don't blur the
-/// snapshot with unrelated sessions.
 fn build_session_consolidation_snapshot(db: &Database, session_id: &str) -> String {
     let session = db.get_session(session_id).ok().flatten();
-    let task_states = db.list_recent_task_states(100).unwrap_or_default();
     let memories = db.list_memories_for_owner("xiaoheng").unwrap_or_default();
 
-    let session_line = match session.filter(|s| s.source != "scheduled_task" && recent_for_consolidation(s.updated_at)) {
+    let session_line = match session.filter(|s| {
+        is_consolidatable_session_source(&s.source) && recent_for_consolidation(s.updated_at)
+    }) {
         Some(s) => {
-            let summary = if s.rolling_summary.trim().is_empty() {
-                "no rolling summary".to_string()
-            } else {
-                trim_preview(&s.rolling_summary.replace('\n', " "), 320)
-            };
-            let recent_user = db.get_messages_latest(session_id, 8)
-                .unwrap_or_default().into_iter().rev()
-                .filter(|message| message.role == "user")
-                .take(2)
-                .map(|message| trim_preview(&message.content.replace('\n', " "), 180))
-                .collect::<Vec<_>>().join(" | ");
+            let dialogue = format_session_dialogue_excerpt(db, session_id, 10, 260);
             format!(
-                "- {} [{}] msgs={} status={} summary={} recent_user={}",
+                "- {} [{}] id={} msgs={} status={} dialogue={}",
                 s.title.clone().unwrap_or_else(|| s.id.clone()),
                 s.source,
+                s.id,
                 s.message_count,
                 s.status,
-                summary,
-                recent_user
+                dialogue
             )
         }
-        None => format!("- session {} not found", session_id),
+        None => format!("- session {} not eligible", session_id),
     };
 
-    let task_lines = if task_states.is_empty() {
-        "- No persisted task spines".to_string()
-    } else {
-        task_states
-            .iter()
-            .filter(|t| t.scope_type == "session" && t.scope_id == session_id
-                && recent_for_consolidation(t.updated_at))
-            .take(4)
-            .map(|t| {
-                let spine = t.to_task_spine();
-                format!(
-                    "- {}:{} status={} goal={} current_step={} pending={} done={}",
-                    t.scope_type,
-                    t.scope_id,
-                    t.status,
-                    trim_preview(&spine.goal, 80),
-                    trim_preview(&spine.current_step, 80),
-                    spine.pending.len(),
-                    spine.done.len()
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-
-    let memory_lines = if memories.is_empty() {
-        "- No stored memories".to_string()
-    } else {
-        let relevant: Vec<_> = memories
-            .iter()
-            .filter(|m| {
-                m.evidence_session_id.as_deref() == Some(session_id)
-                    || m.source_session_id.as_deref() == Some(session_id)
-            })
-            .collect();
-        let lines = relevant
-            .iter()
-            .take(6)
-            .map(|m| {
-                format!(
-                    "- [{}/{}] {}",
-                    m.category,
-                    m.kind,
-                    trim_preview(&m.content.replace('\n', " "), 160)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        if lines.is_empty() { "- No memories linked to this session".to_string() } else { lines }
-    };
+    let memory_lines = format_existing_memories_overview(&memories, 20);
 
     format!(
-        "## Session-focused Consolidation Snapshot\n\
-         ### Target Session ({})\n{}\n\n\
-         ### Related Task Spines\n{}\n\n\
-         ### Related Stored Memories\n{}\n",
-        session_id, session_line, task_lines, memory_lines
+        "## Session Consolidation Snapshot\n\
+         ### Target Session\n{session_line}\n\n\
+         ### Existing Stored Memories\n{memory_lines}\n",
+        session_line = session_line,
+        memory_lines = memory_lines
     )
 }
 
-/// Phase 4c — event-triggered consolidation for a single session.
-///
-/// Public API (used in-process from session finalize hooks and when
-/// the L2 compaction has run N times for a session). Runs a
-/// **lightweight** consolidation bound to the specified session:
-/// instead of the wide-snapshot nightly cron, the prompt only sees
-/// this session's rolling summary, task spines, and session-anchored
-/// memories.
-///
-/// The existing cron (`0 4 * * *`) is unchanged — this is additive.
-///
-/// Returns the underlying task id used for the synchronous-spawn run.
+/// Lightweight post-turn consolidation trigger with cooldown (10 min per session)
+/// and message threshold (>= 6 messages), ensuring desktop users still consolidate
+/// memories even when their PC sleeps through the 04:00 local cron.
+pub fn maybe_trigger_post_turn_consolidation(state: &AppState, session_id: &str) {
+    use std::collections::HashMap;
+    use std::sync::{Mutex as StdMutex, OnceLock};
+    use std::time::{Duration as StdDuration, Instant};
+
+    static COOLDOWNS: OnceLock<StdMutex<HashMap<String, Instant>>> = OnceLock::new();
+    let map = COOLDOWNS.get_or_init(|| StdMutex::new(HashMap::new()));
+    let now = Instant::now();
+    {
+        let Ok(mut guard) = map.lock() else { return; };
+        if let Some(last) = guard.get(session_id) {
+            if now.duration_since(*last) < StdDuration::from_secs(600) {
+                return;
+            }
+        }
+        guard.insert(session_id.to_string(), now);
+    }
+
+    let state_clone = state.clone();
+    let sid = session_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        let eligible = {
+            let db = state_clone.db.lock().await;
+            db.get_session(&sid)
+                .ok()
+                .flatten()
+                .is_some_and(|s| is_consolidatable_session_source(&s.source) && s.message_count >= 6)
+        };
+        if !eligible {
+            return;
+        }
+        let _ = trigger_consolidation_for_session(&state_clone, &sid).await;
+    });
+}
+
 pub async fn trigger_consolidation_for_session(
     state: &AppState,
     session_id: &str,
@@ -305,6 +346,13 @@ pub async fn trigger_consolidation_for_session(
         return Err("session_id is required".into());
     }
     let task = ensure_memory_consolidation_task_inner(state, None).await?;
+    if is_task_running(&task.id) {
+        info!(
+            "Memory consolidation task {} is already running; skipping post-turn trigger for {}",
+            task.id, session_id
+        );
+        return Ok(task.id);
+    }
 
     // Build the session-scoped snapshot and append it to the prompt
     // so the agent focuses on this session's residual information.
@@ -585,6 +633,11 @@ pub async fn run_task_now(state: State<'_, AppState>, task_id: String) -> Result
             .ok_or_else(|| format!("Task {} not found", task_id))?
     };
 
+    if is_task_running(&task.id) {
+        info!("Scheduled task {} is already running; ignoring duplicate manual trigger", task.id);
+        return Ok(format!("Task '{}' is already running", task.name));
+    }
+
     // Execute the task asynchronously
     let app_h = state.app_handle.clone();
     let task_id_clone = task.id.clone();
@@ -656,6 +709,13 @@ pub async fn execute_task(
     task_prompt: String,
     db: Arc<Mutex<Database>>,
 ) {
+    let Some(_running_guard) = RunningTaskGuard::try_acquire(&task_id) else {
+        info!(
+            "Scheduled task {} is already running; skipping overlapping execution",
+            task_id
+        );
+        return;
+    };
     info!("Executing scheduled task with codex exec: {}", task_id);
     let task_name = {
         let db = db.lock().await;

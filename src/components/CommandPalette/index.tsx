@@ -6,12 +6,22 @@ import { globalSearchApi, localSearchResults, MAX_SEARCH_QUERY, searchTarget, ty
 import "./style.css";
 
 export type { CommandPaletteTarget, SearchSession } from "../../services/tauri/globalSearch";
-export interface CommandPaletteProps { open: boolean; onClose: () => void; onNavigate: (target: CommandPaletteTarget) => void | Promise<void> }
+export interface CommandPaletteQuickAction {
+  id: string;
+  label: string;
+  onRun: () => void;
+}
+export interface CommandPaletteProps {
+  open: boolean;
+  onClose: () => void;
+  onNavigate: (target: CommandPaletteTarget) => void | Promise<void>;
+  quickActions?: CommandPaletteQuickAction[];
+}
 const names = { session: "会话", artifact: "成果", workspace: "项目", settings: "设置" };
 const icons = { session: MessageSquare, artifact: File, workspace: Folder, settings: Settings2 };
 const sources: Record<string, string> = { chat: "本地对话", im_feishu: "飞书", im_wecom: "企业微信", im_telegram: "Telegram", cli: "CLI", mobile: "当前手机账号", settings: "设置", workspace: "本地工作区" };
 
-function PaletteDialog({ onClose, onNavigate }: Omit<CommandPaletteProps, "open">) {
+function PaletteDialog({ onClose, onNavigate, quickActions }: Omit<CommandPaletteProps, "open">) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<GlobalSearchItem[]>([]);
   const [active, setActive] = useState(0);
@@ -89,7 +99,7 @@ function PaletteDialog({ onClose, onNavigate }: Omit<CommandPaletteProps, "open"
   }
 
   return createPortal(<div className="command-palette-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <div ref={dialog} className="command-palette" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={event => {
+    <div ref={dialog} className="command-palette portal-lit" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={event => {
       if (event.key === "Escape") { event.preventDefault(); onClose(); }
       if ((event.key === "ArrowDown" || event.key === "ArrowUp") && results.length) {
         event.preventDefault(); setActive(value => (value + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
@@ -105,16 +115,31 @@ function PaletteDialog({ onClose, onNavigate }: Omit<CommandPaletteProps, "open"
       <h2 id={titleId}>搜索与命令</h2>
       <div className="command-palette-search">
         <Search size={19} aria-hidden="true" />
-        <input ref={input} role="combobox" aria-label="全局搜索" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={results[active] ? `${listId}-${active}` : undefined} autoComplete="off" placeholder="搜索..." maxLength={MAX_SEARCH_QUERY} value={query} disabled={navigating} onChange={event => setQuery(Array.from(event.target.value).slice(0, MAX_SEARCH_QUERY).join(""))} />
+        <input ref={input} role="combobox" aria-label="全局搜索" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={results[active] ? `${listId}-${active}` : undefined} autoComplete="off" placeholder="搜索会话、成果、项目或设置..." maxLength={MAX_SEARCH_QUERY} value={query} disabled={navigating} onChange={event => setQuery(Array.from(event.target.value).slice(0, MAX_SEARCH_QUERY).join(""))} />
         {(loading || navigating) && <LoaderCircle className="command-palette-spinner" size={17} aria-label="搜索中" />}
         <button title="重新搜索" aria-label="重新搜索" disabled={navigating} onClick={() => setRevision(value => value + 1)}><RefreshCw size={16} /></button>
         <button title="关闭搜索" aria-label="关闭搜索" onClick={onClose}><X size={17} /></button>
       </div>
+      {!query.trim() && quickActions && quickActions.length > 0 && (
+        <div className="command-palette-quick-actions" aria-label="快捷指令">
+          {quickActions.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className="command-palette-quick-chip portal-lit"
+              disabled={navigating}
+              onClick={() => { action.onRun(); onClose(); }}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      )}
       {error && <div className="command-palette-error" role="alert">{error}</div>}
       <div id={listId} className="command-palette-results" role="listbox" aria-label="全局搜索结果" aria-busy={loading || navigating}>
         {results.map((result, index) => {
           const Icon = icons[result.kind];
-          return <button id={`${listId}-${index}`} role="option" key={result.id} tabIndex={-1} aria-selected={active === index} disabled={navigating} onMouseEnter={() => setActive(index)} onClick={() => void navigate(result)}>
+          return <button className="portal-lit" id={`${listId}-${index}`} role="option" key={result.id} tabIndex={-1} aria-selected={active === index} disabled={navigating} onMouseEnter={() => setActive(index)} onClick={() => void navigate(result)}>
             <Icon size={17} aria-hidden="true" />
             <span className="command-palette-content"><span className="command-palette-title"><span className={`command-palette-kind ${result.kind}`}>{names[result.kind]}</span>{result.title}</span>
               <span className="command-palette-meta">{sources[result.source] ?? result.source}{result.session && result.kind !== "session" && ` · ${result.session.title || "未命名会话"}`}{result.workspaceRoot && ` · ${result.workspaceRoot}`}</span>
@@ -124,6 +149,14 @@ function PaletteDialog({ onClose, onNavigate }: Omit<CommandPaletteProps, "open"
         {results.length === 0 && <p className="command-palette-empty">{loading ? "搜索中..." : error ? "本地结果未加载" : "没有匹配的结果"}</p>}
       </div>
       {hasMore && <p className="command-palette-more" role="status">结果已达上限，请细化查询</p>}
+      <div className="command-palette-footer" aria-hidden="true">
+        <span>Harmony Work 指挥中心</span>
+        <span className="command-palette-footer-hints">
+          <span>↑↓ 选择</span>
+          <span>Enter 打开</span>
+          <span>Esc 关闭</span>
+        </span>
+      </div>
     </div>
   </div>, document.body);
 }

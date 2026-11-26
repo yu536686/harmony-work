@@ -4,9 +4,7 @@ import { interactiveApi } from "../../services/tauri";
 import {
   ActionsBlock,
   DateTimeBlock,
-  KoiPickerBlock,
   NumberInputBlock,
-  ProjectPickerBlock,
   SectionBlock,
   SwitchBlock,
   TagsBlock,
@@ -350,28 +348,10 @@ export default function InteractiveCard({
               error={fieldError}
             />
           );
-        case "koi_picker":
-          return (
-            <KoiPickerBlock
-              key={key}
-              block={block}
-              value={(values[block.id!] as string[]) ?? []}
-              onChange={(v) => updateValue(block.id!, v)}
-              disabled={formLocked || !!block.disabled}
-              error={fieldError}
-            />
-          );
-        case "project_picker":
-          return (
-            <ProjectPickerBlock
-              key={key}
-              block={block}
-              value={(values[block.id!] as string) ?? ""}
-              onChange={(v) => updateValue(block.id!, v)}
-              disabled={formLocked || !!block.disabled}
-              error={fieldError}
-            />
-          );
+      case "koi_picker":
+        return null;
+      case "project_picker":
+        return null;
         case "confirm":
         case "actions":
           return (

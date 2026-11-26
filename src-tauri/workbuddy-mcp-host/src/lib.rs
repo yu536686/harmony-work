@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 mod harvis;
+mod ask_user;
 mod embedding;
 #[path = "../../shared/harvis_responses.rs"]
 mod harvis_responses;
@@ -16,7 +17,6 @@ mod mobile_share;
 mod office;
 mod process;
 mod skills;
-mod staffdeck;
 #[cfg(any(windows, test))]
 mod web_search;
 #[path = "../../src/store/vector.rs"]
@@ -70,6 +70,8 @@ struct MemoryRecord {
     owner_id: String,
     content: String,
     category: String,
+    kind: String,
+    visibility: String,
     created_at: String,
 }
 
@@ -134,12 +136,13 @@ fn tool_definitions(context: &HostContext) -> Vec<Value> {
     let mut tools = vec![
         json!({
             "name": "memory_search",
-            "description": "Search Xiaoheng long-term memory by keyword. Returns matching memory IDs, categories, content, and timestamps. Use before appending to avoid duplicates.",
+            "description": "Search Xiaoheng long-term memory semantically and by keywords. Returns matching memory IDs, kind, visibility, category, content, and timestamps. Use before appending to avoid duplicates.",
             "inputSchema": {
                 "type":"object",
                 "properties": {
-                    "query":{"type":"string","minLength":1,"description":"Keyword or short phrase to search"},
+                    "query":{"type":"string","minLength":1,"description":"Keyword, phrase, or semantic query to search"},
                     "owner_id":{"type":"string","default":"xiaoheng"},
+                    "visibility":{"type":"string","enum":["all","private","work_shared"],"default":"all","description":"Filter by memory visibility. Group chats MUST pass work_shared."},
                     "limit":{"type":"integer","minimum":1,"maximum":50,"default":10}
                 },
                 "required":["query"],
@@ -148,15 +151,46 @@ fn tool_definitions(context: &HostContext) -> Vec<Value> {
         }),
         json!({
             "name": "memory_append",
-            "description": "Append one durable user preference, project fact, or corrected lesson to Xiaoheng long-term memory. Do not store secrets or transient task progress.",
+            "description": "Save or merge one durable user preference, project fact, decision, or corrected lesson to Xiaoheng long-term memory. Automatically merges near-duplicate memories. Do not store secrets or transient task progress.",
             "inputSchema": {
                 "type":"object",
                 "properties": {
                     "content":{"type":"string","minLength":1,"maxLength":8000},
                     "category":{"type":"string","default":"general"},
+                    "kind":{"type":"string","enum":["fact","preference","decision","error_learned","open_item"],"default":"fact"},
+                    "visibility":{"type":"string","enum":["private","work_shared"],"default":"private","description":"Use work_shared for shareable work/project knowledge usable by the owner's group work avatar; use private for personal preferences or sensitive context."},
+                    "source_session_id":{"type":"string"},
                     "owner_id":{"type":"string","default":"xiaoheng"}
                 },
                 "required":["content"],
+                "additionalProperties":false
+            }
+        }),
+        json!({
+            "name": "memory_update",
+            "description": "Update an existing long-term memory by ID when a fact, preference, or decision changes. Re-indexes its embedding automatically.",
+            "inputSchema": {
+                "type":"object",
+                "properties": {
+                    "id":{"type":"string","minLength":1},
+                    "content":{"type":"string","minLength":1,"maxLength":8000},
+                    "category":{"type":"string"},
+                    "kind":{"type":"string","enum":["fact","preference","decision","error_learned","open_item"]},
+                    "visibility":{"type":"string","enum":["private","work_shared"]}
+                },
+                "required":["id"],
+                "additionalProperties":false
+            }
+        }),
+        json!({
+            "name": "memory_delete",
+            "description": "Delete an obsolete or incorrect long-term memory by ID.",
+            "inputSchema": {
+                "type":"object",
+                "properties": {
+                    "id":{"type":"string","minLength":1}
+                },
+                "required":["id"],
                 "additionalProperties":false
             }
         }),
@@ -180,7 +214,6 @@ fn tool_definitions(context: &HostContext) -> Vec<Value> {
     tools.extend(harvis::tool_definitions());
     tools.extend(im::tool_definitions());
     tools.extend(skills::tool_definitions());
-    tools.extend(staffdeck::tool_definitions());
     #[cfg(any(windows, test))]
     if web_search::enabled(context) {
         tools.push(web_search::tool_definition());
@@ -189,6 +222,30 @@ fn tool_definitions(context: &HostContext) -> Vec<Value> {
     let _ = context;
     // Codex can cache this catalog before a mobile task injects its capability.
     // Keep discovery stable; call_tool still gates execution to the active task.
+    tools.push(ask_user::tool_definition());
+    tools.push(json!({
+        "name": "update_task_plan",
+        "description": "Publish or update the Chinese multi-step task plan checklist shown in the Harmony Work UI. Call this before starting complex tasks (3+ tool steps) with 3-6 concise Chinese stages, and update stage statuses as you progress.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "content": { "type": "string", "description": "Concise Chinese stage description (8-22 chars)" },
+                            "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] }
+                        },
+                        "required": ["content", "status"]
+                    }
+                }
+            },
+            "required": ["steps"]
+        }
+    }));
     tools.push(mobile_share::tool_definition());
     tools
 }
@@ -203,17 +260,18 @@ async fn call_tool(context: &HostContext, params: &Value) -> Result<Value> {
         "memory_search" => {
             let query = required_string(arguments, "query")?;
             let owner_id = optional_string(arguments, "owner_id", "xiaoheng");
+            let visibility = optional_string(arguments, "visibility", "all");
             let limit = arguments
                 .get("limit")
                 .and_then(Value::as_i64)
                 .unwrap_or(10)
                 .clamp(1, 50);
-            let (records, warning) = search_memories(context, &owner_id, &query, limit).await?;
+            let (records, warning) = search_memories(context, &owner_id, &query, &visibility, limit).await?;
             let mut response = tool_success(&records)?;
             if let Some(warning) = warning {
                 response["content"] = json!([
                     {"type":"text","text":serde_json::to_string_pretty(&records)?},
-                    {"type":"text","text":format!("向量索引不可用，已回退关键词检索：{warning}")}
+                    {"type":"text","text":format!("向量索引暂不可用，已使用多词关键词检索：{warning}")}
                 ]);
             }
             Ok(response)
@@ -225,13 +283,55 @@ async fn call_tool(context: &HostContext, params: &Value) -> Result<Value> {
             }
             let owner_id = optional_string(arguments, "owner_id", "xiaoheng");
             let category = optional_string(arguments, "category", "general");
-            let record = append_memory(context, &owner_id, &category, &content)?;
-            if let Some(model) = embedding::configured_model() {
+            let kind = optional_string(arguments, "kind", "fact");
+            let visibility = normalize_visibility(&optional_string(arguments, "visibility", "private"));
+            let source_session_id = arguments
+                .get("source_session_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string);
+            let record = append_or_merge_memory(
+                context,
+                &owner_id,
+                &category,
+                &kind,
+                visibility,
+                source_session_id.as_deref(),
+                &content,
+            )?;
+            if let Some(model) = embedding::configured_model_for(context) {
                 if let Err(error) = index_new_memory(context, &record, &model).await {
                     eprintln!("memory index deferred: {error}");
                 }
             }
             tool_success(&record)
+        }
+        "memory_update" => {
+            let id = required_string(arguments, "id")?;
+            let content = arguments.get("content").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+            if let Some(text) = content {
+                if text.chars().count() > 8000 {
+                    return Err(anyhow!("content exceeds 8000 characters"));
+                }
+            }
+            let category = arguments.get("category").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+            let kind = arguments.get("kind").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+            let visibility = arguments.get("visibility").and_then(Value::as_str).map(normalize_visibility);
+            let record = update_memory_record(context, &id, content, category, kind, visibility)?;
+            if content.is_some() {
+                if let Some(model) = embedding::configured_model_for(context) {
+                    if let Err(error) = index_new_memory(context, &record, &model).await {
+                        eprintln!("memory re-index deferred: {error}");
+                    }
+                }
+            }
+            tool_success(&record)
+        }
+        "memory_delete" => {
+            let id = required_string(arguments, "id")?;
+            let deleted = delete_memory_record(context, &id)?;
+            tool_success(&json!({"id": id, "deleted": deleted}))
         }
         "skill_list" => tool_success(&list_skills(context)?),
         "skill_search" => {
@@ -249,9 +349,20 @@ async fn call_tool(context: &HostContext, params: &Value) -> Result<Value> {
         _ if harvis::handles(name) => harvis::call(context, name, arguments).await,
         _ if im::handles(name) => im::call(context, name, arguments).await,
         _ if skills::handles(name) => skills::call(context, name, arguments).await,
-        _ if staffdeck::handles(name) => staffdeck::call(context, name, arguments),
         #[cfg(any(windows, test))]
         web_search::TOOL_NAME => web_search::call(context, arguments).await,
+        ask_user::TOOL_NAME => ask_user::call(context, arguments).await,
+        "update_task_plan" => {
+            let steps = arguments
+                .get("steps")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("update_task_plan requires a non-empty 'steps' array"))?;
+            if steps.is_empty() {
+                return Err(anyhow!("update_task_plan requires at least 1 step"));
+            }
+            let summary = format!("已更新任务规划（共 {} 个阶段）。", steps.len());
+            Ok(json!({ "content": [{ "type": "text", "text": summary }] }))
+        }
         "share_file" => mobile_share::call(context, arguments).await,
         _ => Err(anyhow!("Unknown WorkBuddy tool: {name}")),
     }
@@ -309,9 +420,78 @@ fn open_database(context: &HostContext) -> Result<Connection> {
     Ok(connection)
 }
 
-fn insert_memory(connection: &Connection, record: &MemoryRecord, ignore_duplicate: bool) -> Result<()> {
+fn normalize_visibility(raw: &str) -> &'static str {
+    if raw.trim().eq_ignore_ascii_case("work_shared") {
+        "work_shared"
+    } else {
+        "private"
+    }
+}
+
+fn cjk_and_word_grams(text: &str) -> BTreeSet<String> {
+    let normalized = text.trim().to_lowercase();
+    let mut grams = BTreeSet::new();
+    for token in normalized
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+    {
+        if token.is_ascii() {
+            if token.len() >= 2 {
+                grams.insert(token.to_string());
+            }
+        } else {
+            let chars: Vec<char> = token.chars().collect();
+            if chars.len() == 1 {
+                grams.insert(chars[0].to_string());
+            } else {
+                for window in chars.windows(2) {
+                    grams.insert(window.iter().collect());
+                }
+            }
+        }
+    }
+    grams
+}
+
+fn text_similarity(a: &str, b: &str) -> f32 {
+    if a.trim() == b.trim() {
+        return 1.0;
+    }
+    let ga = cjk_and_word_grams(a);
+    let gb = cjk_and_word_grams(b);
+    if ga.is_empty() || gb.is_empty() {
+        return 0.0;
+    }
+    let inter = ga.intersection(&gb).count() as f32;
+    let union = ga.union(&gb).count() as f32;
+    if union == 0.0 { 0.0 } else { inter / union }
+}
+
+fn lexical_query_score(query: &str, content: &str, category: &str) -> f32 {
+    let q_lower = query.trim().to_lowercase();
+    if q_lower.is_empty() {
+        return 0.0;
+    }
+    let haystack = format!("{} {}", content.to_lowercase(), category.to_lowercase());
+    if haystack.contains(&q_lower) {
+        return 1.0;
+    }
+    let q_grams = cjk_and_word_grams(&q_lower);
+    if q_grams.is_empty() {
+        return 0.0;
+    }
+    let matched = q_grams.iter().filter(|g| haystack.contains(g.as_str())).count();
+    matched as f32 / q_grams.len() as f32
+}
+
+fn insert_memory(
+    connection: &Connection,
+    record: &MemoryRecord,
+    source_session_id: Option<&str>,
+    ignore_duplicate: bool,
+) -> Result<()> {
     let columns = table_columns(connection, "memories")?;
-    let candidates = [
+    let mut candidates: Vec<(&str, SqlValue)> = vec![
         ("id", SqlValue::Text(record.id.clone())),
         ("owner_id", SqlValue::Text(record.owner_id.clone())),
         ("content", SqlValue::Text(record.content.clone())),
@@ -319,11 +499,16 @@ fn insert_memory(connection: &Connection, record: &MemoryRecord, ignore_duplicat
         ("confidence", SqlValue::Real(0.8)),
         ("scope_type", SqlValue::Text("private".to_string())),
         ("scope_id", SqlValue::Text(record.owner_id.clone())),
-        ("kind", SqlValue::Text("fact".to_string())),
+        ("kind", SqlValue::Text(record.kind.clone())),
+        ("visibility", SqlValue::Text(record.visibility.clone())),
         ("last_seen_at", SqlValue::Text(record.created_at.clone())),
         ("created_at", SqlValue::Text(record.created_at.clone())),
         ("updated_at", SqlValue::Text(record.created_at.clone())),
     ];
+    if let Some(sid) = source_session_id {
+        candidates.push(("source_session_id", SqlValue::Text(sid.to_string())));
+        candidates.push(("evidence_session_id", SqlValue::Text(sid.to_string())));
+    }
     let selected = candidates
         .into_iter()
         .filter(|(column, _)| columns.contains(*column))
@@ -338,21 +523,223 @@ fn insert_memory(connection: &Connection, record: &MemoryRecord, ignore_duplicat
     Ok(())
 }
 
-fn append_memory(
+fn read_memory_records(
+    connection: &Connection,
+    owner_id: &str,
+    visibility_filter: &str,
+) -> Result<Vec<(MemoryRecord, Option<Vec<u8>>)>> {
+    let columns = table_columns(connection, "memories")?;
+    let kind_expr = if columns.contains("kind") { "COALESCE(kind, 'fact')" } else { "'fact'" };
+    let vis_expr = if columns.contains("visibility") { "COALESCE(visibility, 'private')" } else { "'private'" };
+    let emb_expr = if columns.contains("embedding") { "embedding" } else { "NULL" };
+    let order_expr = if columns.contains("updated_at") { "updated_at DESC" } else { "created_at DESC" };
+    let vis_clause = if columns.contains("visibility") && (visibility_filter == "work_shared" || visibility_filter == "private") {
+        format!(" AND COALESCE(visibility, 'private') = '{visibility_filter}'")
+    } else {
+        String::new()
+    };
+    let sql = format!(
+        "SELECT id, owner_id, content, category, {kind_expr}, {vis_expr}, created_at, {emb_expr}          FROM memories WHERE owner_id = ?1{vis_clause} ORDER BY {order_expr}"
+    );
+    let mut statement = connection.prepare(&sql)?;
+    let rows = statement.query_map(params![owner_id], |row| {
+        Ok((
+            MemoryRecord {
+                id: row.get(0)?,
+                owner_id: row.get(1)?,
+                content: row.get(2)?,
+                category: row.get(3)?,
+                kind: row.get(4)?,
+                visibility: row.get(5)?,
+                created_at: row.get(6)?,
+            },
+            row.get::<_, Option<Vec<u8>>>(7)?,
+        ))
+    })?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+}
+
+fn append_or_merge_memory(
     context: &HostContext,
     owner_id: &str,
     category: &str,
+    kind: &str,
+    visibility: &str,
+    source_session_id: Option<&str>,
     content: &str,
 ) -> Result<MemoryRecord> {
+    let connection = open_database(context)?;
+    let existing = read_memory_records(&connection, owner_id, "all")?;
+    let columns = table_columns(&connection, "memories")?;
+    let now = Utc::now().to_rfc3339();
+    if let Some((matched, _)) = existing.into_iter().find(|(record, _)| {
+        let sim = text_similarity(&record.content, content);
+        (record.category == category && sim >= 0.6) || sim >= 0.78
+    }) {
+        let mut sets = vec!["content = ?1", "category = ?2"];
+        let mut values: Vec<SqlValue> = vec![
+            SqlValue::Text(content.to_string()),
+            SqlValue::Text(category.to_string()),
+        ];
+        if columns.contains("kind") {
+            values.push(SqlValue::Text(kind.to_string()));
+            sets.push("kind = ?3");
+        }
+        let mut next_idx = values.len() + 1;
+        let mut dynamic_sets: Vec<String> = sets.into_iter().map(String::from).collect();
+        if columns.contains("visibility") {
+            dynamic_sets.push(format!("visibility = ?{next_idx}"));
+            values.push(SqlValue::Text(visibility.to_string()));
+            next_idx += 1;
+        }
+        if columns.contains("confidence") {
+            dynamic_sets.push("confidence = MIN(1.0, confidence + 0.1)".to_string());
+        }
+        if columns.contains("updated_at") {
+            dynamic_sets.push(format!("updated_at = ?{next_idx}"));
+            values.push(SqlValue::Text(now.clone()));
+            next_idx += 1;
+        }
+        if columns.contains("last_seen_at") {
+            dynamic_sets.push(format!("last_seen_at = ?{next_idx}"));
+            values.push(SqlValue::Text(now.clone()));
+            next_idx += 1;
+        }
+        if columns.contains("embedding") {
+            dynamic_sets.push("embedding = NULL".to_string());
+        }
+        values.push(SqlValue::Text(matched.id.clone()));
+        let sql = format!(
+            "UPDATE memories SET {} WHERE id = ?{next_idx}",
+            dynamic_sets.join(", ")
+        );
+        connection.execute(&sql, params_from_iter(values))?;
+        return Ok(MemoryRecord {
+            id: matched.id,
+            owner_id: matched.owner_id,
+            content: content.to_string(),
+            category: category.to_string(),
+            kind: kind.to_string(),
+            visibility: visibility.to_string(),
+            created_at: matched.created_at,
+        });
+    }
     let record = MemoryRecord {
         id: uuid::Uuid::new_v4().to_string(),
         owner_id: owner_id.to_string(),
         content: content.to_string(),
         category: category.to_string(),
-        created_at: Utc::now().to_rfc3339(),
+        kind: kind.to_string(),
+        visibility: visibility.to_string(),
+        created_at: now,
     };
-    insert_memory(&open_database(context)?, &record, false)?;
+    insert_memory(&connection, &record, source_session_id, false)?;
     Ok(record)
+}
+
+fn update_memory_record(
+    context: &HostContext,
+    id: &str,
+    content: Option<&str>,
+    category: Option<&str>,
+    kind: Option<&str>,
+    visibility: Option<&str>,
+) -> Result<MemoryRecord> {
+    let connection = open_database(context)?;
+    let columns = table_columns(&connection, "memories")?;
+    let kind_expr = if columns.contains("kind") { "COALESCE(kind, 'fact')" } else { "'fact'" };
+    let vis_expr = if columns.contains("visibility") { "COALESCE(visibility, 'private')" } else { "'private'" };
+    let existing = connection
+        .query_row(
+            &format!("SELECT id, owner_id, content, category, {kind_expr}, {vis_expr}, created_at FROM memories WHERE id = ?1"),
+            params![id],
+            |row| {
+                Ok(MemoryRecord {
+                    id: row.get(0)?,
+                    owner_id: row.get(1)?,
+                    content: row.get(2)?,
+                    category: row.get(3)?,
+                    kind: row.get(4)?,
+                    visibility: row.get(5)?,
+                    created_at: row.get(6)?,
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| anyhow!("memory {id} not found"))?;
+    let next_content = content.unwrap_or(&existing.content).to_string();
+    let next_category = category.unwrap_or(&existing.category).to_string();
+    let next_kind = kind.unwrap_or(&existing.kind).to_string();
+    let next_vis = visibility.unwrap_or(&existing.visibility).to_string();
+    let now = Utc::now().to_rfc3339();
+    let mut sets = vec!["content = ?1".to_string(), "category = ?2".to_string()];
+    let mut values: Vec<SqlValue> = vec![
+        SqlValue::Text(next_content.clone()),
+        SqlValue::Text(next_category.clone()),
+    ];
+    let mut next_idx = 3;
+    if columns.contains("kind") {
+        sets.push(format!("kind = ?{next_idx}"));
+        values.push(SqlValue::Text(next_kind.clone()));
+        next_idx += 1;
+    }
+    if columns.contains("visibility") {
+        sets.push(format!("visibility = ?{next_idx}"));
+        values.push(SqlValue::Text(next_vis.clone()));
+        next_idx += 1;
+    }
+    if columns.contains("updated_at") {
+        sets.push(format!("updated_at = ?{next_idx}"));
+        values.push(SqlValue::Text(now.clone()));
+        next_idx += 1;
+    }
+    if columns.contains("last_seen_at") {
+        sets.push(format!("last_seen_at = ?{next_idx}"));
+        values.push(SqlValue::Text(now));
+        next_idx += 1;
+    }
+    if content.is_some() && columns.contains("embedding") {
+        sets.push("embedding = NULL".to_string());
+    }
+    values.push(SqlValue::Text(id.to_string()));
+    connection.execute(
+        &format!("UPDATE memories SET {} WHERE id = ?{next_idx}", sets.join(", ")),
+        params_from_iter(values),
+    )?;
+    Ok(MemoryRecord {
+        id: existing.id,
+        owner_id: existing.owner_id,
+        content: next_content,
+        category: next_category,
+        kind: next_kind,
+        visibility: next_vis,
+        created_at: existing.created_at,
+    })
+}
+
+fn delete_memory_record(context: &HostContext, id: &str) -> Result<bool> {
+    let connection = open_database(context)?;
+    let owner = connection
+        .query_row("SELECT owner_id FROM memories WHERE id = ?1", params![id], |row| row.get::<_, String>(0))
+        .optional()?;
+    let Some(owner) = owner else {
+        return Ok(false);
+    };
+    let has_tombstones: bool = connection
+        .query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='memory_tombstones'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+    if has_tombstones && owner == "xiaoheng" {
+        let _ = connection.execute(
+            "INSERT OR REPLACE INTO memory_tombstones (id, deleted_at) VALUES (?1, ?2)",
+            params![id, Utc::now().to_rfc3339()],
+        );
+    }
+    let deleted = connection.execute("DELETE FROM memories WHERE id = ?1", params![id])?;
+    Ok(deleted > 0)
 }
 
 fn table_columns(connection: &Connection, table: &str) -> Result<BTreeSet<String>> {
@@ -386,7 +773,7 @@ async fn index_new_memory(context: &HostContext, record: &MemoryRecord, model: &
     if !prepare_embedding_index(&connection, model)? {
         return Ok(());
     }
-    let vectors = embedding::embed_many(model, std::slice::from_ref(&record.content)).await?;
+    let vectors = embedding::embed_many(context, model, std::slice::from_ref(&record.content)).await?;
     connection.execute(
         "UPDATE memories SET embedding = ?1 WHERE id = ?2 AND content = ?3",
         params![vector::embedding_to_bytes(&vectors[0]), record.id, record.content],
@@ -398,12 +785,13 @@ async fn search_memories(
     context: &HostContext,
     owner_id: &str,
     query: &str,
+    visibility_filter: &str,
     limit: i64,
 ) -> Result<(Vec<MemoryRecord>, Option<String>)> {
     let connection = open_database(context)?;
     let mut warning = None;
-    if let Some(model) = embedding::configured_model() {
-        match semantic_memory_search(&connection, owner_id, query, limit, &model).await {
+    if let Some(model) = embedding::configured_model_for(context) {
+        match semantic_memory_search(context, &connection, owner_id, query, visibility_filter, limit, &model).await {
             Ok(records) => return Ok((records, None)),
             Err(error) => {
                 eprintln!("memory semantic search unavailable: {error}");
@@ -411,31 +799,29 @@ async fn search_memories(
             }
         }
     }
-    let mut statement = connection.prepare(
-        "SELECT id, owner_id, content, category, created_at FROM memories
-         WHERE owner_id = ?1 AND (content LIKE ?2 OR category LIKE ?2)
-         ORDER BY created_at DESC LIMIT ?3",
-    )?;
-    let pattern = format!("%{query}%");
-    let records = statement.query_map(params![owner_id, pattern, limit], |row| {
-        Ok(MemoryRecord {
-            id: row.get(0)?,
-            owner_id: row.get(1)?,
-            content: row.get(2)?,
-            category: row.get(3)?,
-            created_at: row.get(4)?,
+    let candidates = read_memory_records(&connection, owner_id, visibility_filter)?;
+    let mut scored = candidates
+        .into_iter()
+        .filter_map(|(record, _)| {
+            let score = lexical_query_score(query, &record.content, &record.category);
+            if score >= 0.25 {
+                Some((record, score))
+            } else {
+                None
+            }
         })
-    })?;
-    let records = records
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(anyhow::Error::from)?;
+        .collect::<Vec<_>>();
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.0.created_at.cmp(&a.0.created_at)));
+    let records = scored.into_iter().take(limit as usize).map(|(r, _)| r).collect();
     Ok((records, warning))
 }
 
 async fn semantic_memory_search(
+    context: &HostContext,
     connection: &Connection,
     owner_id: &str,
     query: &str,
+    visibility_filter: &str,
     limit: i64,
     model: &str,
 ) -> Result<Vec<MemoryRecord>> {
@@ -453,7 +839,7 @@ async fn semantic_memory_search(
     };
     if !missing.is_empty() {
         let contents = missing.iter().map(|(_, content)| content.clone()).collect::<Vec<_>>();
-        let vectors = embedding::embed_many(model, &contents).await?;
+        let vectors = embedding::embed_many(context, model, &contents).await?;
         for ((id, content), vector) in missing.iter().zip(vectors.iter()) {
             connection.execute(
                 "UPDATE memories SET embedding = ?1 WHERE id = ?2 AND content = ?3",
@@ -461,39 +847,28 @@ async fn semantic_memory_search(
             )?;
         }
     }
-    let query_vector = embedding::embed_many(model, &[query.to_string()]).await?.remove(0);
-    let mut statement = connection.prepare(
-        "SELECT id, owner_id, content, category, created_at, embedding FROM memories WHERE owner_id = ?1 AND embedding IS NOT NULL",
-    )?;
-    let mut ranked = statement
-        .query_map(params![owner_id], |row| {
-            Ok((MemoryRecord {
-                id: row.get(0)?, owner_id: row.get(1)?, content: row.get(2)?,
-                category: row.get(3)?, created_at: row.get(4)?,
-            }, row.get::<_, Vec<u8>>(5)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .map(|(record, bytes)| {
-            let embedding = vector::bytes_to_embedding(&bytes);
-            let lexical = if record.content.contains(query) || record.category.contains(query) { 0.3 } else { 0.0 };
-            let score = vector::cosine_similarity(&query_vector, &embedding) * 0.7 + lexical;
-            (record, score)
-        })
-        .collect::<Vec<_>>();
+    let query_vector = embedding::embed_many(context, model, &[query.to_string()]).await?.remove(0);
+    let all = read_memory_records(connection, owner_id, visibility_filter)?;
+    let mut ranked = Vec::new();
+    let mut pending_lexical = Vec::new();
+    for (record, maybe_bytes) in all {
+        let lexical = lexical_query_score(query, &record.content, &record.category);
+        if let Some(bytes) = maybe_bytes {
+            let emb = vector::bytes_to_embedding(&bytes);
+            let score = vector::cosine_similarity(&query_vector, &emb) * 0.72 + lexical * 0.28;
+            ranked.push((record, score));
+        } else if lexical >= 0.25 {
+            pending_lexical.push((record, lexical));
+        }
+    }
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let mut records = ranked.into_iter().take(limit as usize).map(|(record, _)| record).collect::<Vec<_>>();
-    // Keep new records searchable while a large historical collection is still indexing.
-    let pattern = format!("%{query}%");
-    let mut fallback = connection.prepare(
-        "SELECT id, owner_id, content, category, created_at FROM memories WHERE owner_id = ?1 AND embedding IS NULL AND (content LIKE ?2 OR category LIKE ?2) ORDER BY created_at DESC LIMIT ?3",
-    )?;
-    let pending = fallback.query_map(params![owner_id, pattern, limit], |row| {
-        Ok(MemoryRecord { id: row.get(0)?, owner_id: row.get(1)?, content: row.get(2)?, category: row.get(3)?, created_at: row.get(4)? })
-    })?;
-    for record in pending {
-        if records.len() >= limit as usize { break; }
-        records.push(record?);
+    pending_lexical.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut records = ranked.into_iter().take(limit as usize).map(|(r, _)| r).collect::<Vec<_>>();
+    for (record, _) in pending_lexical {
+        if records.len() >= limit as usize {
+            break;
+        }
+        records.push(record);
     }
     Ok(records)
 }
@@ -651,9 +1026,6 @@ mod tests {
         assert!(names.contains(&"skill_install"));
         assert!(names.contains(&"skill_set_enabled"));
         assert!(names.contains(&"skill_uninstall"));
-        assert!(names.contains(&"staff_list"));
-        assert!(names.contains(&"staff_task_create"));
-        assert!(names.contains(&"staff_task_update"));
         std::fs::remove_dir_all(root).expect("remove test root");
     }
 

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
+import { useAnimatedPresence } from "../../hooks/useAnimatedPresence";
 import {
   ExternalLink,
   ChevronDown,
@@ -181,12 +182,23 @@ export default function WorkbenchPanel({
     setAnnotationMode(false);
   };
 
+  const panelPresence = useAnimatedPresence(open, 230);
+  const panelStyle: (CSSProperties & { "--workbench-w"?: string }) | undefined = width
+    ? { width, minWidth: width, flexBasis: width, "--workbench-w": `${width}px` }
+    : undefined;
+
   return (
     <aside
       className="workbench-panel"
-      hidden={!open}
+      hidden={!panelPresence.mounted}
+      data-state={panelPresence.phase}
       aria-label={t("chat.workbenchTitle")}
-      style={width ? { width, minWidth: width, flexBasis: width } : undefined}
+      style={panelStyle}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget && open) {
+          window.dispatchEvent(new Event("resize"));
+        }
+      }}
     >
       <header className="workbench-header">
         <strong>{t("chat.workbenchTitle")}</strong>

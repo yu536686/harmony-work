@@ -909,7 +909,7 @@ model = "default"`,
   // 记忆
   memory: {
     title: "记忆",
-    addMemory: "+ 添加记忆",
+    addMemory: "添加记忆",
     clearAll: "清空全部",
     noMemories: "暂无记忆",
     noMemoriesDesc: "小亨会自动从对话中提取记忆，也可以手动添加。",
@@ -1297,6 +1297,8 @@ model = "default"`,
     themeVioletDesc: "深邃紫调，现代科技感",
     themeGold: "黑金",
     themeGoldDesc: "低调奢华，极致克制",
+    themePortalGold: "曜石金 / 暖白金",
+    themePortalGoldDesc: "随明暗模式切换官网配色",
 
     // IM 渠道
     imChannels: "IM 消息渠道",

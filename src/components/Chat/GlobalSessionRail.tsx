@@ -113,7 +113,13 @@ export default function GlobalSessionRail({
               </div>
               <SidebarDisclosure expanded={isExpanded}>
                 <div className="project-tree-children" role="group">
-                  {rows.map((session) => (
+                  {rows.map((session) => {
+                    const sessionRunning =
+                      runningBySession[session.id] === true ||
+                      (runningBySession[session.id] === undefined &&
+                        session.status === "running" &&
+                        !outcomesBySession[session.id]);
+                    return (
                     <div key={session.id} className={`project-session-row ${session.id === activeSessionId ? "active" : ""}`}
                       onContextMenu={event => onSessionMenu?.(event, session, project)}>
                       <button
@@ -121,10 +127,10 @@ export default function GlobalSessionRail({
                         className="project-session-select"
                         onClick={() => onSelect(session.id)}
                         title={session.title}
-                        aria-label={`${session.title || t("chat.defaultTitle")}${runningBySession[session.id] || (session.status === "running" && !outcomesBySession[session.id]) ? "，正在执行" : outcomesBySession[session.id] === "error" ? "，执行出错" : outcomesBySession[session.id] === "unread" ? "，有未读结果" : ""}`}
+                        aria-label={`${session.title || t("chat.defaultTitle")}${sessionRunning ? "，正在执行" : outcomesBySession[session.id] === "error" ? "，执行出错" : outcomesBySession[session.id] === "unread" ? "，有未读结果" : ""}`}
                       >
                         <span className="project-session-indicator" aria-hidden="true">
-                          {runningBySession[session.id] || (session.status === "running" && !outcomesBySession[session.id]) ? (
+                          {sessionRunning ? (
                             <LoaderCircle className="project-session-spinner" size={12} strokeWidth={2.2} />
                           ) : outcomesBySession[session.id] === "error" ? (
                             <CircleAlert className="project-session-error" size={12} strokeWidth={2.2} />
@@ -145,7 +151,8 @@ export default function GlobalSessionRail({
                         {onSessionMenu ? <Ellipsis size={15} /> : <Trash2 size={12} strokeWidth={1.8} />}
                       </button>
                     </div>
-                  ))}
+                  );
+                  })}
                   {project.sessions.length === 0 && <div className="project-tree-empty">{labels.emptyProject}</div>}
                   {project.kind === "im" && imFooter}
                 </div>

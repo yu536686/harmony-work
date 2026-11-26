@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_RESULT_PREVIEW_CHARS,
   describeStep,
+  formatHumanStep,
   redactSensitiveText,
   summarizeToolInput,
   toolDisplayName,
@@ -109,5 +110,32 @@ describe("步骤摘要", () => {
     expect(describeStep(step({ state: "awaiting_approval" }))).toBe("等待批准");
     expect(describeStep(step({ state: "failed" }))).toBe("执行失败");
     expect(describeStep(step({ state: "cancelled" }))).toBe("已取消");
+  });
+});
+
+describe("中文步骤意图精简", () => {
+  it("将常见 PowerShell/Python 命令映射为简洁中文动词并过滤堆栈噪音", () => {
+    const excel = formatHumanStep(
+      step({
+        name: "shell",
+        state: "running",
+        input: { command: 'python -c "import openpyxl; wb=openpyxl.load_workbook(\'附件2-基础信息统计表.xlsx\')"' },
+        summary: "==== FILE: 附件2-基础信息统计表.xlsx ====",
+      }),
+    );
+    expect(excel.headline).toBe("正在读取表格数据");
+    expect(excel.detail).toContain("附件2-基础信息统计表.xlsx");
+
+    const failedEnv = formatHumanStep(
+      step({
+        name: "shell",
+        state: "failed",
+        isError: true,
+        input: { command: 'python -c "import openpyxl"' },
+        summary: "Traceback (most recent call last):",
+      }),
+    );
+    expect(failedEnv.headline).toBe("检查运行环境");
+    expect(failedEnv.detail).not.toContain("Traceback");
   });
 });

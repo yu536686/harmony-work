@@ -1,3 +1,4 @@
+import { portalEffectsEnabled } from "../PortalEffects/portalLight";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
@@ -37,6 +38,7 @@ import Tools from "../Tools";
 import AuditLog from "../AuditLog";
 import DebugPanel from "../Debug";
 import Diagnostics from "../Diagnostics";
+import Memory from "../Memory";
 import { localizedDependencyRemediation, localizedPrivilegeElevationRemediation } from "../../utils/systemDependencies";
 import { FONT_SCALE_OPTIONS, getFontScale, setFontScale, type FontScale } from "../../utils/fontScale";
 import { preferEnterpriseCapabilityDiagnostics } from "../../utils/enterpriseCapability";
@@ -104,6 +106,7 @@ const DEFAULT_SETTINGS: SettingsData = {
   wecom_bot_id: "",
   wecom_bot_secret: "",
   wecom_enabled: false,
+  wecom_owner_user_id: "",
   wechat_enabled: false,
   wechat_gateway_token: "",
   wechat_gateway_port: 18789,
@@ -189,7 +192,7 @@ const DEFAULT_SETTINGS: SettingsData = {
 
 interface SettingsProps {
   theme: 'violet' | 'gold';
-  setTheme: (t: 'violet' | 'gold') => void;
+  setTheme: (theme: 'violet' | 'gold', origin?: Pick<MouseEvent, 'clientX' | 'clientY'>) => void;
   initialSection?: SettingsSection;
   onOpenTools?: () => void;
 }
@@ -1889,39 +1892,14 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
               {t("settings.piscisPersonalPromptDesc")}
             </p>
           </div>
-          <div className="form-group" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <div>
-              <div style={{ fontWeight: 500, color: "var(--text-primary)" }}>{t("settings.heartbeatEnabled")}</div>
-              <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{t("settings.heartbeatEnabledDesc")}</div>
-            </div>
-            <input type="checkbox" checked={form.heartbeat_enabled ?? false} onChange={(e) => update("heartbeat_enabled", e.target.checked)} />
-          </div>
-          {form.heartbeat_enabled && (
-            <>
-              <div className="form-group">
-                <label className="label">{t("settings.heartbeatInterval")}</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={form.heartbeat_interval_mins ?? 30}
-                  onChange={(e) => update("heartbeat_interval_mins", Math.max(1, Number(e.target.value)))}
-                />
-              </div>
-              <div className="form-group">
-                <label className="label">{t("settings.heartbeatPrompt")}</label>
-                <textarea
-                  className="input"
-                  rows={3}
-                  value={form.heartbeat_prompt ?? ""}
-                  placeholder={t("settings.heartbeatPromptPlaceholder")}
-                  onChange={(e) => update("heartbeat_prompt", e.target.value)}
-                  style={{ resize: "vertical", fontFamily: "inherit" }}
-                />
-              </div>
-            </>
-          )}
+        </section>
+
+        {/* Memory Management */}
+        <section id="settings-section-memory" className="settings-section-anchor" aria-labelledby="settings-heading-memory" hidden={activeSection !== "memory"} style={{ marginBottom: 32 }}>
+          <h2 id="settings-heading-memory" style={{ fontSize: 15, fontWeight: 600, color: "var(--text-primary)", marginBottom: 16, paddingBottom: 8, borderBottom: "1px solid var(--border)" }}>
+            {t("memory.title")}
+          </h2>
+          {activeSection === "memory" && <Memory embedded hidePageHeader />}
         </section>
 
         {/* Interface */}
@@ -1964,7 +1942,7 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
             <div style={{ display: "flex", gap: 12, marginTop: 4 }}>
               {/* 紫罗兰主题卡片 */}
               <button
-                onClick={() => setTheme("violet")}
+                onClick={(event) => setTheme("violet", event.detail ? event : undefined)}
                 style={{
                   flex: 1,
                   padding: "14px 12px",
@@ -1997,7 +1975,7 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
 
               {/* 黑金主题卡片 */}
               <button
-                onClick={() => setTheme("gold")}
+                onClick={(event) => setTheme("gold", event.detail ? event : undefined)}
                 style={{
                   flex: 1,
                   padding: "14px 12px",
@@ -2017,10 +1995,10 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
                   <div style={{ width: 18, height: 18, borderRadius: "50%", background: "#dfc070" }} />
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 600, color: theme === "gold" ? "#c9a84c" : "var(--text-secondary)" }}>
-                  {t("settings.themeGold")}
+                  {t(portalEffectsEnabled() ? "settings.themePortalGold" : "settings.themeGold")}
                 </div>
                 <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
-                  {t("settings.themeGoldDesc")}
+                  {t(portalEffectsEnabled() ? "settings.themePortalGoldDesc" : "settings.themeGoldDesc")}
                 </div>
                 {theme === "gold" && (
                   <div style={{ position: "absolute", top: 6, right: 8, color: "#c9a84c", fontSize: 14, fontWeight: 700 }}>✓</div>
@@ -2193,6 +2171,15 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
                 <div className="form-group">
                   <label className="label">{t("settings.wecomBotSecret")}</label>
                   <input className="input" type={showKeys ? "text" : "password"} value={form.wecom_bot_secret ?? ""} onChange={(e) => update("wecom_bot_secret", e.target.value)} placeholder="SECRET" />
+                </div>
+                <div className="form-group">
+                  <label className="label">主用户企微 UserID（群聊工作分身权限）</label>
+                  <input
+                    className="input"
+                    value={form.wecom_owner_user_id ?? ""}
+                    placeholder="填写你的企业微信 UserID；群聊中你本人享有完整权限，其他群成员默认只读安全模式"
+                    onChange={(e) => update("wecom_owner_user_id", e.target.value)}
+                  />
                 </div>
                 <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: 0.5, marginTop: 12, marginBottom: 4 }}>
                   {t("settings.imChannelLabel")}

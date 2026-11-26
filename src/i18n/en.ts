@@ -910,7 +910,7 @@ model = "default"`,
   // Memory
   memory: {
     title: "Memory",
-    addMemory: "+ Add Memory",
+    addMemory: "Add Memory",
     clearAll: "Clear All",
     noMemories: "No memories yet",
     noMemoriesDesc: "Xiaoheng will automatically extract memories from your conversations, or you can add them manually.",
@@ -1298,6 +1298,8 @@ model = "default"`,
     themeVioletDesc: "Deep purple, modern & tech",
     themeGold: "Black Gold",
     themeGoldDesc: "Understated luxury, refined",
+    themePortalGold: "Obsidian Gold / Warm Ivory",
+    themePortalGoldDesc: "Portal colors for light and dark appearance",
 
     // IM Channels
     imChannels: "IM Channels",

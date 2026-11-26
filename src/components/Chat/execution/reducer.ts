@@ -123,7 +123,7 @@ function finishTurn(model: TurnExecutionModel, state: ExecutionState, now: strin
     return {
       ...step,
       state: fallback,
-      expanded: fallback === "failed",
+      expanded: false,
       completedAt: step.completedAt ?? now,
     };
   });
@@ -202,7 +202,7 @@ export function reduceExecutionEvent(
           state: "running",
           summary,
           input: event.input,
-          expanded: true,
+          expanded: false,
           startedAt: now,
         };
         return { ...model, state, steps: [...model.steps, step] };
@@ -229,7 +229,7 @@ export function reduceExecutionEvent(
         state: "running",
         summary,
         isError: undefined,
-        expanded: true,
+        expanded: false,
         startedAt: existing.startedAt ?? now,
         completedAt: undefined,
       };
@@ -262,7 +262,7 @@ export function reduceExecutionEvent(
           summary,
           result,
           isError: event.is_error,
-          expanded: event.is_error,
+          expanded: false,
           completedAt: now,
         };
         return { ...model, steps: [...model.steps, step] };
@@ -283,8 +283,8 @@ export function reduceExecutionEvent(
         summary,
         result,
         isError: event.is_error,
-        // 失败的步骤保持展开以展示原因，成功的步骤自动折叠（规格 §5.2）
-        expanded: event.is_error,
+        // 所有步骤默认折叠，按需点击展开具体输入/错误详情，避免长报错刷屏
+        expanded: false,
         completedAt: now,
       };
       return { ...model, steps };

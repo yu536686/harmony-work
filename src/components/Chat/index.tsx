@@ -1,18 +1,18 @@
+import PortalButton, { pulsePortalButton } from "../PortalEffects/PortalButton";
 import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type ErrorInfo, type ReactNode } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import {
+  ArrowUp,
   BrainCircuit,
   FolderOpen,
-  Paperclip,
+  Monitor,
   Search,
-  SendHorizontal,
   Sparkles,
   Square,
   PanelRightOpen,
   MessageSquareText,
-  UserRound,
   FileOutput,
   FileText,
   Plus,
@@ -30,8 +30,8 @@ import { listen } from "@tauri-apps/api/event";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { RootState, chatActions, sessionsActions, skillsActions, ToolStep, StreamingState, PlanTodoItem, ContextUsageSnapshot } from "../../store";
-import { artifactsApi, chatApi, journalApi, sessionsApi, gatewayApi, koiApi, AgentEventType, ChannelInfo, type ChatMessage, type Session, type SessionArtifact, type JournalChange, type KoiWithStats } from "../../services/tauri";
+import { RootState, chatActions, sessionsActions, skillsActions, ToolStep, StreamingState, PlanTodoItem } from "../../store";
+import { artifactsApi, chatApi, journalApi, sessionsApi, gatewayApi, AgentEventType, ChannelInfo, type ChatMessage, type Session, type SessionArtifact, type JournalChange } from "../../services/tauri";
 import { openPath, skillsApi, type Skill } from "../../services/tauri";
 import { ideApi } from "../../services/tauri/ide";
 import { buildAttachmentFromBlob, buildAttachmentFromPath, isImageFilename, type PendingAttachmentItem } from "./composerUtils";
@@ -41,7 +41,11 @@ import ReactMarkdown from "react-markdown";
 import { messageImageSrc, safeMessageUrl } from "../../utils/messageImage";
 import remarkGfm from "remark-gfm";
 import InteractiveCard from "./InteractiveCard";
+import AskUserCard, { type AskUserRequestPayload } from "./AskUserCard";
 import ExecutionTimeline from "./ExecutionTimeline";
+import AtelierLaunchpad, { mergeStarterPrompt } from "./AtelierLaunchpad";
+import SiriFluidOrb from "./SiriFluidOrb";
+import ModelUsageFooter from "./ModelUsageFooter";
 import ConversationContextMenu, { type ConversationMenuAction } from "./ConversationContextMenu";
 import { artifactFileActions, canUseFileMenu, type OpenArtifactMenu } from "./artifactFileMenu";
 import WorkbenchPanel, { type WorkbenchBrowserTarget } from "./WorkbenchPanel";
@@ -337,126 +341,6 @@ function formatContextTime(value: string | null | undefined): string | null {
   return date.toLocaleString();
 }
 
-/** Tiny ring progress indicator for current-context-vs-compaction-trigger.
- *
- *  The ring fills 0–100% where 100% = `triggerThreshold` (the 60%-of-budget line
- *  at which Level-2 proactive compaction fires). Readings above 100% overflow
- *  visually (full ring + red) to indicate we're above the trigger line.
- *
- *  Color ramp: cool → warm → alert as the estimate approaches the trigger.
- */
-function ContextUsageRing({
-  usage,
-  t,
-}: {
-  usage: ContextUsageSnapshot | undefined;
-  t: (key: string, options?: Record<string, unknown>) => string;
-}) {
-  if (!usage || usage.triggerThreshold <= 0) return null;
-  const pct = (usage.estimatedInputTokens / usage.triggerThreshold) * 100;
-  const displayPct = Math.min(100, Math.max(0, pct));
-  const size = 22;
-  const stroke = 2.5;
-  const radius = (size - stroke) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - displayPct / 100);
-  let color = "var(--accent, #4a9eff)";
-  if (pct >= 100) color = "#dc3545";
-  else if (pct >= 80) color = "var(--context-usage-hot, var(--accent-hover, var(--accent)))";
-  else if (pct >= 60) color = "var(--context-usage-warn, var(--accent))";
-  else if (pct >= 40) color = "var(--context-usage-caution, var(--accent))";
-  // p8 — optional per-layer breakdown appended to the tooltip as a
-  // stacked summary. We roll the five layered-prompt slots (persona
-  // / scene / memory / project / platform_hint) into a single "system"
-  // line for compactness, and only surface layers whose weight is
-  // non-trivial to keep the tooltip scannable.
-  const breakdownLines: string[] = [];
-  if (usage.layeredBreakdown) {
-    const bd = usage.layeredBreakdown;
-    const systemPrompt =
-      bd.persona + bd.scene + bd.memory + bd.project + bd.platform_hint;
-    const entries: Array<[string, number]> = [
-      [t("chat.contextRingLayerSystem"), systemPrompt],
-      [t("chat.contextRingLayerTools"), bd.tool_defs],
-      [t("chat.contextRingLayerHistory"), bd.history_text],
-      [t("chat.contextRingLayerToolResultsFull"), bd.history_tool_result_full],
-      [t("chat.contextRingLayerToolResultsReceipt"), bd.history_tool_result_receipt],
-      [t("chat.contextRingLayerSummary"), bd.rolling_summary],
-      [t("chat.contextRingLayerStateFrame"), bd.state_frame],
-      [t("chat.contextRingLayerVision"), bd.vision],
-    ];
-    const meaningful = entries.filter(([, v]) => v >= 32);
-    if (meaningful.length > 0) {
-      breakdownLines.push(t("chat.contextRingLayeredHeader"));
-      for (const [label, value] of meaningful) {
-        breakdownLines.push(`  · ${label}: ${formatTokenCount(value)}`);
-      }
-    }
-  }
-  const tooltip = [
-    t("chat.contextRingTitle"),
-    t("chat.contextRingEstimate", {
-      estimated: formatTokenCount(usage.estimatedInputTokens),
-      trigger: formatTokenCount(usage.triggerThreshold),
-      budget: formatTokenCount(usage.totalInputBudget),
-      pct: pct.toFixed(0),
-    }),
-    t("chat.contextRingCumulative", {
-      input: formatTokenCount(usage.cumulativeInputTokens),
-      output: formatTokenCount(usage.cumulativeOutputTokens),
-    }),
-    usage.rollingSummaryVersion > 0
-      ? t("chat.contextRingSummary", { version: usage.rollingSummaryVersion })
-      : t("chat.contextRingNoSummary"),
-    usage.autoCompactThreshold > 0
-      ? t("chat.contextRingAutoCompact", {
-          threshold: formatTokenCount(usage.autoCompactThreshold),
-        })
-      : t("chat.contextRingAutoCompactDisabled"),
-    ...breakdownLines,
-  ].join("\n");
-  const label = `${Math.round(pct)}%`;
-  return (
-    <div className="context-usage-ring" title={tooltip} aria-label={tooltip}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="var(--border)"
-          strokeWidth={stroke}
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke={color}
-          strokeWidth={stroke}
-          strokeDasharray={circumference}
-          strokeDashoffset={dashOffset}
-          strokeLinecap="round"
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-          style={{ transition: "stroke-dashoffset 0.3s ease, stroke 0.3s ease" }}
-        />
-        <text
-          x={size / 2}
-          y={size / 2}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fill={color}
-          fontSize="6.5"
-          fontWeight="600"
-          style={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {label}
-        </text>
-      </svg>
-    </div>
-  );
-}
-
 export type ChatNavigateTab = (
   tab: "skills" | "school" | "harmony-cut",
   opts?: { schoolSubTab?: "fish" | "koi"; projectId?: string | null; sessionId?: string | null },
@@ -507,6 +391,37 @@ function readProjectDirectories(): string[] {
   }
 }
 
+const STEER_PREFIX_RE = /^\[插话引导\]\s*/;
+
+function isSteerMessageContent(content: string): boolean {
+  return STEER_PREFIX_RE.test(content.trimStart());
+}
+
+function stripSteerPrefix(content: string): string {
+  return content.trimStart().replace(STEER_PREFIX_RE, "");
+}
+
+function buildSteerMessageGrouping(messages: Array<{ id: string; role: string; content: string }>) {
+  const hiddenSteerIds = new Set<string>();
+  const attachedSteersByMsgId = new Map<string, string[]>();
+  let lastPrimaryUserId: string | null = null;
+  for (const msg of messages) {
+    if (msg.role === "user") {
+      if (isSteerMessageContent(msg.content) && lastPrimaryUserId) {
+        const list = attachedSteersByMsgId.get(lastPrimaryUserId) ?? [];
+        list.push(stripSteerPrefix(msg.content));
+        attachedSteersByMsgId.set(lastPrimaryUserId, list);
+        hiddenSteerIds.add(msg.id);
+      } else {
+        lastPrimaryUserId = msg.id;
+      }
+    } else {
+      lastPrimaryUserId = null;
+    }
+  }
+  return { hiddenSteerIds, attachedSteersByMsgId };
+}
+
 export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarCollapsed = false, onFocusChat, newChatRequest = 0 }: ChatProps = {}) {
   const { t } = useTranslation();
   const dispatch = useDispatch();
@@ -542,7 +457,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     content: string;
     attachments: PendingAttachmentItem[];
     skills: Skill[];
-    koi: KoiWithStats | null;
+    koi: { id: string; name: string; icon?: string } | null;
   } | null>(null);
   const lastNewChatRequestRef = useRef(newChatRequest);
 
@@ -640,7 +555,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   // Composer: one-shot attachments/skills per send; Koi persona stays until user clears
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachmentItem[]>([]);
   const [selectedSkills, setSelectedSkills] = useState<Skill[]>([]);
-  const [selectedKoi, setSelectedKoi] = useState<KoiWithStats | null>(null);
+  const [selectedKoi, setSelectedKoi] = useState<{ id: string; name: string; icon?: string } | null>(null);
   const [selectedModelOverride, setSelectedModelOverride] = useState<string>("");
   const [composerMenuOpen, setComposerMenuOpen] = useState<null | "workspace" | "koi" | "skill" | "model">(null);
   const reduxSkills = useSelector((state: RootState) => state.skills.skills);
@@ -648,7 +563,6 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     () => composerSelectableSkills(reduxSkills),
     [reduxSkills],
   );
-  const [koiList, setKoiList] = useState<KoiWithStats[]>([]);
   const [gatewayChannels, setGatewayChannels] = useState<ChannelInfo[]>([]);
   const [gatewayConnecting, setGatewayConnecting] = useState(false);
   const [gatewayDisconnecting, setGatewayDisconnecting] = useState(false);
@@ -722,6 +636,32 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     description: string;
     allowForSession: boolean;
   } | null>(null);
+  const [userInputRequest, setUserInputRequest] = useState<AskUserRequestPayload | null>(null);
+  useEffect(() => {
+    let active = true;
+    const un1 = listen<{ request_id: string; questions: AskUserRequestPayload["questions"]; session_id?: string | null }>(
+      "ask_user_request",
+      (event) => {
+        if (!active) return;
+        const targetSid = event.payload.session_id;
+        if (targetSid && activeSessionIdRef.current && targetSid !== activeSessionIdRef.current) return;
+        setUserInputRequest({
+          requestId: event.payload.request_id,
+          questions: Array.isArray(event.payload.questions) ? event.payload.questions : [],
+        });
+        setTimeout(() => scrollToBottom(true), 60);
+      },
+    );
+    const un2 = listen<{ request_id: string }>("ask_user_resolved", (event) => {
+      if (!active) return;
+      setUserInputRequest((cur) => (cur?.requestId === event.payload.request_id ? null : cur));
+    });
+    return () => {
+      active = false;
+      void un1.then((f) => f()).catch(() => {});
+      void un2.then((f) => f()).catch(() => {});
+    };
+  }, []);
 
   // Pending interactive UI cards from chat_ui (per session; cleared on agent done)
   const [interactiveCardsBySession, setInteractiveCardsBySession] = useState<
@@ -827,6 +767,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesAreaRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
+  const sendButton = useRef<HTMLButtonElement | null>(null);
   const composingInput = useRef(false);
   const firstSendTop = useRef<number | undefined>(undefined);
   const creatingFirstSession = useRef(false);
@@ -1231,7 +1172,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     pendingContent: string;
     pendingAttachments: PendingAttachmentItem[];
     pendingSkills: Skill[];
-    pendingKoi: KoiWithStats | null;
+    pendingKoi: { id: string; name: string; icon?: string } | null;
   } | null>(null);
   const prevRunningRef = useRef(false);
   useEffect(() => {
@@ -1335,6 +1276,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
         // Correct stale running state from DB
         if (s && s.status !== "running") {
           dispatch(chatActions.setRunning({ sessionId: displaySessionId, running: false }));
+          dispatch(sessionsActions.updateSessionStatus({ id: displaySessionId, status: s.status || "idle" }));
           dispatch(chatActions.clearStreaming(displaySessionId));
         }
       } catch (e) {
@@ -1674,6 +1616,23 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
         case "permission_resolved":
           setPermissionRequest((current) => current?.requestId === event.request_id ? null : current);
           break;
+        case "user_input_request":
+          setUserInputRequest({
+            requestId: event.request_id,
+            questions: Array.isArray(event.questions) ? event.questions : [],
+          });
+          if (activeSessionIdRef.current === boundSessionId) {
+            setTimeout(() => scrollToBottom(true), 60);
+          }
+          break;
+        case "user_input_resolved":
+          setUserInputRequest((current) => current?.requestId === event.request_id ? null : current);
+          break;
+        case "turn_steered":
+          if (activeSessionIdRef.current === boundSessionId) {
+            setTimeout(() => scrollToBottom(true), 40);
+          }
+          break;
         case "interactive_ui":
           setInteractiveCardsBySession((all) => ({
             ...all,
@@ -1729,6 +1688,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           });
           break;
         case "done":
+          setUserInputRequest(null);
           // Use boundSessionId (the session this listener was registered for) so that
           // freezeStreaming and getMessages always target the correct session, even if
           // the user switched to a different session while the agent was running.
@@ -1740,6 +1700,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           }));
           flushBufferedDelta(boundSessionId);
           dispatch(chatActions.setRunning({ sessionId: boundSessionId, running: false }));
+          dispatch(sessionsActions.updateSessionStatus({ id: boundSessionId, status: "idle" }));
           dispatch(chatActions.freezeStreaming(boundSessionId));
           dispatch(chatActions.removeOptimisticMessages(boundSessionId));
           setAnnotationDraftsBySession((current) => {
@@ -1793,6 +1754,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           }));
           flushBufferedDelta(boundSessionId);
           dispatch(chatActions.setRunning({ sessionId: boundSessionId, running: false }));
+          dispatch(sessionsActions.updateSessionStatus({ id: boundSessionId, status: "idle" }));
           dispatch(chatActions.clearStreaming(boundSessionId));
           dispatch(chatActions.removeOptimisticMessages(boundSessionId));
           setAnnotationDraftsBySession((current) => {
@@ -1819,6 +1781,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           // Also use boundSessionId for error — clears running state for the correct session.
           flushBufferedDelta(boundSessionId);
           dispatch(chatActions.setRunning({ sessionId: boundSessionId, running: false }));
+          dispatch(sessionsActions.updateSessionStatus({ id: boundSessionId, status: "idle" }));
           dispatch(chatActions.clearStreaming(boundSessionId));
           setSendError((event as { type: "error"; message: string }).message ?? "Unknown error");
           setAnnotationDraftsBySession((current) => {
@@ -1964,7 +1927,6 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     };
     refreshSkills();
     const unlistenSkills = listen("skills_changed", refreshSkills);
-    koiApi.list().then(setKoiList).catch(() => setKoiList([]));
     return () => { unlistenSkills.then((fn) => fn()).catch(() => {}); };
   }, [dispatch]);
 
@@ -2028,7 +1990,9 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
 
   function showSessionMenu(event: React.MouseEvent<HTMLElement>, session: Session, project: ChatProject) {
     const title = session.title || t("chat.defaultTitle");
-    const busy = Boolean(isRunning[session.id] || session.status === "running");
+    const busy =
+      isRunning[session.id] === true ||
+      (isRunning[session.id] === undefined && session.status === "running");
     const pinned = pinnedSessions.has(session.id);
     const destinations: ConversationMenuAction[] = chatProjects.filter(item => item.kind === "workspace" && item.path && item.id !== project.id)
       .map(item => ({ label: item.name, icon: FolderOpen, run: () => { void moveSession(item.path); } }));
@@ -2138,52 +2102,17 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     setSelectedSkills((prev) => prev.filter((s) => s.id !== skillId));
   }, []);
 
-  const selectKoi = useCallback((koiId: string) => {
-    if (koiId === "__manage__") {
-      setComposerMenuOpen(null);
-      onNavigateTab?.("school", { schoolSubTab: "koi" });
-      return;
-    }
-    if (!koiId) {
-      setSelectedKoi(null);
-      return;
-    }
-    const koi = koiList.find((k) => k.id === koiId) ?? null;
-    setSelectedKoi(koi);
-  }, [koiList, onNavigateTab]);
-
-  const koiMenuItems = useMemo((): ComposerMenuItem[] => {
-    const rows: ComposerMenuItem[] = [
-      {
-        id: "",
-        label: t("chat.koiDefaultOption"),
-        icon: "🙋‍♂️",
-        selected: !selectedKoi,
-      },
-      { id: "__manage__", label: t("chat.manageKois"), action: true },
-    ];
-    for (const k of koiList) {
-      rows.push({
-        id: k.id,
-        label: `${k.name} (${k.role})`,
-        icon: k.icon,
-        selected: selectedKoi?.id === k.id,
-      });
-    }
-    return rows;
-  }, [koiList, selectedKoi, t]);
+  const defaultModelItemId = useMemo(() => {
+    const currentSettings = settings as Settings | null;
+    const configured = (currentSettings?.model || currentSettings?.enabled_models?.[0] || "").trim();
+    return configured ? `current::${configured}` : "";
+  }, [settings]);
 
   const modelMenuItems = useMemo((): ComposerMenuItem[] => {
-    const rows: ComposerMenuItem[] = [
-      {
-        id: "",
-        label: t("chat.modelDefaultOption"),
-        icon: "🧠",
-        selected: !selectedModelOverride,
-      },
-    ];
+    const rows: ComposerMenuItem[] = [];
     const currentSettings = settings as Settings | null;
     if (!currentSettings) return rows;
+    const activeId = selectedModelOverride || defaultModelItemId;
     const addModel = (id: string, model: string, labelPrefix?: string) => {
       const m = model.trim();
       if (!m) return;
@@ -2192,13 +2121,12 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
       rows.push({
         id: itemId,
         label: labelPrefix ? `${labelPrefix} · ${m}` : m,
-        icon: "🧠",
-        selected: selectedModelOverride === itemId,
+        selected: activeId === itemId,
       });
     };
     const globalModels = Array.from(new Set([
-      ...(currentSettings.enabled_models ?? []),
       currentSettings.model,
+      ...(currentSettings.enabled_models ?? []),
     ].filter(Boolean) as string[]));
     if (mainChatCapability(currentSettings.provider).selectable) globalModels.forEach((m) => addModel("current", m));
     for (const p of currentSettings.llm_providers ?? []) {
@@ -2206,13 +2134,21 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
       const models = [p.model, ...(p.enabled_models ?? [])].filter(Boolean) as string[];
       models.forEach((m) => addModel(`named:${p.id}`, m, p.label || p.id));
     }
+    if (rows.length > 0 && !rows.some((row) => row.selected)) {
+      rows[0] = { ...rows[0], selected: true };
+    }
     return rows;
-  }, [settings, selectedModelOverride, t]);
+  }, [settings, selectedModelOverride, defaultModelItemId]);
 
   const selectedModelLabel = useMemo(() => {
-    if (!selectedModelOverride) return t("chat.modelDefaultOption");
-    return modelMenuItems.find((item) => item.id === selectedModelOverride)?.label ?? selectedModelOverride.split("::").pop() ?? selectedModelOverride;
-  }, [modelMenuItems, selectedModelOverride, t]);
+    const activeId = selectedModelOverride || defaultModelItemId;
+    const matched = modelMenuItems.find((item) => item.id === activeId) ?? modelMenuItems[0];
+    if (matched?.label) return matched.label;
+    const configured = ((settings as Settings | null)?.model || "").trim();
+    if (configured) return configured;
+    if (selectedModelOverride) return selectedModelOverride.split("::").pop() ?? selectedModelOverride;
+    return "Model";
+  }, [modelMenuItems, selectedModelOverride, defaultModelItemId, settings]);
 
   const skillMenuItems = useMemo((): ComposerMenuItem[] => {
     const selectedIds = new Set(selectedSkills.map((s) => s.id));
@@ -2517,7 +2453,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     content: string,
     attachments: PendingAttachmentItem[],
     skills: Skill[],
-    koi: KoiWithStats | null,
+    koi: { id: string; name: string; icon?: string } | null,
     clearPlan: boolean,
     targetSessionId = displaySessionId,
   ) => {
@@ -2632,6 +2568,36 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   );
 
   const handleSend = useCallback(async () => {
+    if (running && displaySessionId && input.trim()) {
+      const steerText = input.trim();
+      setInput("");
+      setSendError(null);
+      dispatch(
+        chatActions.appendMessage({
+          sessionId: displaySessionId,
+          message: {
+            id: `steer-${Date.now()}`,
+            session_id: displaySessionId,
+            role: "user",
+            content: `[插话引导] ${steerText}`,
+            created_at: new Date().toISOString(),
+          },
+        }),
+      );
+      try {
+        const accepted = await chatApi.steer(displaySessionId, steerText);
+        if (accepted) {
+          setTimeout(() => scrollToBottom(true), 30);
+          return;
+        }
+      } catch (error) {
+        setSendError(`插话发送失败：${String(error)}`);
+        return;
+      }
+      // Turn completed right as user steered — smoothly send as next turn
+      await doSend(steerText, [], [], null, false, displaySessionId);
+      return;
+    }
     if (!canSend || running || sharedTurnBusy || creatingFirstSession.current) return;
 
     const content = input.trim() || (activeAnnotationDraft.items.length > 0 ? t("chat.annotationDefaultPrompt") : "");
@@ -2840,6 +2806,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     if (shortcut === "send") {
       e.preventDefault();
       if (chatInputHistoryScope) resetInputHistoryNav(chatInputHistoryScope);
+      pulsePortalButton(sendButton.current);
       handleSend();
       return;
     }
@@ -2907,6 +2874,30 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     </div>
   );
 
+  const liveCanvasRevealRef = useRef<{ sessionId: string | null; running: boolean; count: number }>({
+    sessionId: null,
+    running: false,
+    count: 0,
+  });
+
+  useEffect(() => {
+    const prev = liveCanvasRevealRef.current;
+    const currentCount = activeArtifacts.length;
+    if (
+      displaySessionId &&
+      prev.sessionId === displaySessionId &&
+      prev.running &&
+      !running &&
+      currentCount > prev.count &&
+      workbenchScope &&
+      typeof window !== "undefined" &&
+      window.innerWidth >= 1180
+    ) {
+      setWorkbenchOpenBySession((current) => ({ ...current, [workbenchScope]: true }));
+    }
+    liveCanvasRevealRef.current = { sessionId: displaySessionId ?? null, running, count: currentCount };
+  }, [displaySessionId, running, activeArtifacts.length, workbenchScope]);
+
   const sessionRail = sidebarHost
     ? createPortal(
         <GlobalSessionRail
@@ -2973,20 +2964,31 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
             <span>{kindLabel(sessionFilter)}</span>
             {displaySession && <strong>{displaySession.title?.replace(/^Piscis CLI/, "小亨 CLI") ?? t("chat.defaultTitle")}</strong>}
           </div>
-          {workbenchScope && (
-            <button
-              type="button"
-              className={`chat-workbench-toggle${workbenchOpen ? " active" : ""}`}
-              onClick={() => setWorkbenchOpenBySession((current) => ({
-                ...current,
-                [workbenchScope]: !workbenchOpen,
-              }))}
-              aria-label={workbenchOpen ? t("chat.workbenchClose") : t("chat.workbenchOpen")}
-              title={workbenchOpen ? t("chat.workbenchClose") : t("chat.workbenchOpen")}
-            >
-              <PanelRightOpen size={17} strokeWidth={1.8} />
-            </button>
-          )}
+          <div className="spatial-topbar-meta">
+            {!isDraft && displayedWorkspace && (
+              <span className="spatial-workspace-pill" title={displayedWorkspace}>
+                <FolderOpen size={12} strokeWidth={1.8} aria-hidden="true" />
+                <span>{displayedWorkspace.split(/[\\/]/).filter(Boolean).pop() || displayedWorkspace}</span>
+              </span>
+            )}
+            {workbenchScope && (
+              <button
+                type="button"
+                className={`chat-workbench-toggle portal-lit${workbenchOpen ? " active" : ""}`}
+                onClick={() => setWorkbenchOpenBySession((current) => ({
+                  ...current,
+                  [workbenchScope]: !workbenchOpen,
+                }))}
+                aria-label={workbenchOpen ? t("chat.workbenchClose") : t("chat.workbenchOpen")}
+                title={workbenchOpen ? t("chat.workbenchClose") : t("chat.workbenchOpen")}
+              >
+                <PanelRightOpen size={16} strokeWidth={1.8} />
+                {activeArtifacts.length > 0 && (
+                  <span className="spatial-canvas-badge">{activeArtifacts.length}</span>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         {isDragging && !isImSession && (
@@ -3022,9 +3024,23 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                   {loadingMoreHistory ? t("common.loading") : t("chat.loadMoreHistory")}
                 </button>
               )}
-              {activeMessages.map((msg, messageIndex) => {
+              {(() => {
+                const { hiddenSteerIds, attachedSteersByMsgId } = buildSteerMessageGrouping(activeMessages);
+                return activeMessages.map((msg, messageIndex) => {
                 const timelineBefore =
                   messageIndex === executionTimelineInsertIndex ? executionTimelineNode : null;
+                if (hiddenSteerIds.has(msg.id)) {
+                  return timelineBefore ? <Fragment key={msg.id}>{timelineBefore}</Fragment> : null;
+                }
+                const attachedSteers = msg.role === "user" ? (attachedSteersByMsgId.get(msg.id) ?? []) : [];
+                const displayContent =
+                  msg.role === "user" && isSteerMessageContent(msg.content)
+                    ? stripSteerPrefix(msg.content)
+                    : msg.content;
+                const copyContent =
+                  attachedSteers.length > 0
+                    ? [displayContent, ...attachedSteers.map((line) => `「${line}」`)].join("\n")
+                    : displayContent;
                 const persistedAnnotations = parsePersistedAnnotations(msg.context_json);
                 // Render historical chat_ui tool calls as interactive cards
                 if (chatUiToolCallIds.has(msg.id)) {
@@ -3058,12 +3074,21 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                 return (
                   <Fragment key={msg.id}>
                     {timelineBefore}
-                    <div className={`message message-${msg.role}`} onContextMenu={(event) => showConversationMenu(event, msg.content)}>
+                    <div className={`message message-${msg.role}`} onContextMenu={(event) => showConversationMenu(event, copyContent)}>
                       <div className="message-role">
                         {msg.role === "user" ? t("chat.you") : t("chat.piscis")}
                       </div>
                       <div className="message-content">
-                        <MessageContent content={msg.content} onOpenHarmonyCut={(projectId) => onNavigateTab?.("harmony-cut", { projectId, sessionId: displaySessionId })} onOpenArtifact={openArtifactInWorkbench} onOpenBrowser={openBrowserInWorkbench} />
+                        <MessageContent content={displayContent} onOpenHarmonyCut={(projectId) => onNavigateTab?.("harmony-cut", { projectId, sessionId: displaySessionId })} onOpenArtifact={openArtifactInWorkbench} onOpenBrowser={openBrowserInWorkbench} />
+                        {attachedSteers.length > 0 && (
+                          <div className="user-steer-submessages">
+                            {attachedSteers.map((steerLine, idx) => (
+                              <div key={idx} className="user-steer-subline">
+                                「{steerLine}」
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {msg.role === "user" && <MessageAttachments context={msg.context_json} onOpen={openArtifactInWorkbench} />}
                         {msg.role === "assistant" && !running && messageIndex === activeMessages.length - 1 && (
                           <ArtifactQuickLinks
@@ -3092,7 +3117,8 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                         onOpenAttachment={attachmentId => invoke("mobile_attachment_open", { attachmentId })} />)}
                   </Fragment>
                 );
-              })}
+              });
+              })()}
 
               {mobileTaskCards.filter(card => !card.initiatingMessageId ||
                 !activeMessages.some(message => message.id === card.initiatingMessageId))
@@ -3113,12 +3139,10 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                     {streamingCurrent ? (
                       <>
                         <MessageContent content={streamingCurrent} onOpenHarmonyCut={(projectId) => onNavigateTab?.("harmony-cut", { projectId, sessionId: displaySessionId })} onOpenArtifact={openArtifactInWorkbench} onOpenBrowser={openBrowserInWorkbench} />
-                        <span className="cursor-blink">▋</span>
+                        <SiriFluidOrb size="sm" label="小亨正在生成..." />
                       </>
                     ) : (
-                      <span className="thinking-dots">
-                        <span /><span /><span />
-                      </span>
+                      <SiriFluidOrb size="md" label="小亨正在思考..." />
                     )}
                   </div>
                 </div>
@@ -3166,6 +3190,21 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                 </div>
               ))}
 
+              {userInputRequest && (
+                <div className="message message-assistant">
+                  <div className="message-role">{t("chat.piscis")}</div>
+                  <div className="message-content">
+                    <AskUserCard
+                      request={userInputRequest}
+                      onSubmit={async (requestId, answers, cancelled) => {
+                        await chatApi.respondUserInput(requestId, answers, cancelled);
+                        setUserInputRequest(null);
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
               <div ref={messagesEndRef} />
             </div>
 
@@ -3207,9 +3246,35 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
               onDragLeave={handleComposerDragLeave}
               onDrop={(event) => { void handleComposerDrop(event); }}
             >
-              {isDraft && <h1 className="chat-draft-greeting">{displayName?.trim()
-                ? t("chat.draftTitleNamed", { name: displayName.trim() })
-                : t("chat.draftTitle")}</h1>}
+              {isDraft && (
+                <h1 className="chat-draft-greeting">{displayName?.trim()
+                  ? t("chat.draftTitleNamed", { name: displayName.trim() })
+                  : t("chat.draftTitle")}</h1>
+              )}
+              <div className="spatial-composer-tray">
+                <div className="spatial-composer-tray-left">
+                  <span className="spatial-machine-badge">
+                    <Monitor size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <span>此计算机</span>
+                  </span>
+                  <div className="composer-selector workspace-selector">
+                    <ComposerDropdown
+                      menuId="workspace"
+                      icon={<FolderOpen size={13} strokeWidth={1.8} />}
+                      triggerLabel={workspaceTriggerLabel}
+                      triggerTitle={displayedWorkspace || t("chat.workspaceLabel")}
+                      items={workspaceMenuItems}
+                      open={composerMenuOpen === "workspace"}
+                      onOpenChange={(open) => setComposerMenuOpen(open ? "workspace" : null)}
+                      onSelect={(id) => { void handleWorkspaceMenuSelect(id); }}
+                      disabled={running}
+                      variant="wide"
+                      placement="above"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="spatial-composer-card">
               {reviewChanges.length > 0 && (
                 <div className="review-bar">
                   <div className="review-head">
@@ -3311,61 +3376,22 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                 onCompositionEnd={() => { composingInput.current = false; }}
                 onBlur={() => { composingInput.current = false; }}
                 onPaste={handlePaste}
-                placeholder={t("chat.inputPlaceholder")}
+                placeholder={running ? "执行中可直接输入补充或纠偏指令，按 Enter 插话引导…" : t("chat.inputPlaceholder")}
                 rows={3}
-                disabled={running}
+                disabled={false}
               />
               <div className="input-actions">
-                <div className="composer-selectors">
-                  <div className="composer-selector workspace-selector">
-                    <ComposerDropdown
-                      menuId="workspace"
-                      icon={<FolderOpen size={14} strokeWidth={1.8} />}
-                      triggerLabel={workspaceTriggerLabel}
-                      triggerTitle={displayedWorkspace || t("chat.workspaceLabel")}
-                      items={workspaceMenuItems}
-                      open={composerMenuOpen === "workspace"}
-                      onOpenChange={(open) => setComposerMenuOpen(open ? "workspace" : null)}
-                      onSelect={(id) => { void handleWorkspaceMenuSelect(id); }}
-                      disabled={running}
-                      variant="wide"
-                      placement="above"
-                    />
-                  </div>
-                  <div className="composer-selector koi-selector">
-                    <ComposerDropdown
-                      menuId="koi"
-                      icon={<UserRound size={14} strokeWidth={1.8} />}
-                      triggerLabel={
-                        selectedKoi
-                          ? `${selectedKoi.icon} ${selectedKoi.name}`
-                          : t("chat.koiSelectPlaceholder")
-                      }
-                      items={koiMenuItems}
-                      open={composerMenuOpen === "koi"}
-                      onOpenChange={(open) => setComposerMenuOpen(open ? "koi" : null)}
-                      onSelect={selectKoi}
-                      disabled={running}
-                      searchPlaceholder={t("chat.composerSearchKoi")}
-                      emptyLabel={t("ide.noResults")}
-                      placement="above"
-                    />
-                  </div>
-                  <div className="composer-selector model-selector">
-                    <ComposerDropdown
-                      menuId="model"
-                      icon={<BrainCircuit size={14} strokeWidth={1.8} />}
-                      triggerLabel={selectedModelLabel}
-                      items={modelMenuItems}
-                      open={composerMenuOpen === "model"}
-                      onOpenChange={(open) => setComposerMenuOpen(open ? "model" : null)}
-                      onSelect={(id) => setSelectedModelOverride(id)}
-                      disabled={running}
-                      searchPlaceholder={t("chat.modelSelectPlaceholder")}
-                      emptyLabel={t("ide.noResults")}
-                      placement="above"
-                    />
-                  </div>
+                <div className="spatial-composer-left">
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    onClick={handleAttach}
+                    disabled={running}
+                    title={t("chat.attachFile")}
+                    aria-label={t("chat.attachFile")}
+                  >
+                    <Plus size={18} strokeWidth={2} />
+                  </button>
                   <div className="composer-selector skill-selector">
                     <ComposerDropdown
                       menuId="skill"
@@ -3382,46 +3408,97 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                       placement="above"
                     />
                   </div>
+                  {displaySessionId && (
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      onClick={handleShowContextPreview}
+                      disabled={contextPreviewLoading}
+                      title={t("chat.debugContextTitle")}
+                      aria-label={t("chat.debugContextTitle")}
+                    >
+                      {contextPreviewLoading ? "…" : <Search size={15} strokeWidth={1.8} />}
+                    </button>
+                  )}
                 </div>
-                <ContextUsageRing
-                  usage={displaySessionId ? contextUsage[displaySessionId] : undefined}
-                  t={t}
-                />
-                <button
-                  type="button"
-                  className="btn-icon"
-                  onClick={handleAttach}
-                  disabled={running}
-                  title={t("chat.attachFile")}
-                >
-                  <Paperclip size={16} strokeWidth={1.8} />
-                </button>
-                <button
-                  type="button"
-                  className="btn-icon"
-                  onClick={handleShowContextPreview}
-                  disabled={contextPreviewLoading || !displaySessionId}
-                  title={t("chat.debugContextTitle")}
-                >
-                  {contextPreviewLoading ? "…" : <Search size={16} strokeWidth={1.8} />}
-                </button>
-                {running ? (
-                  <button className="btn btn-danger" onClick={handleCancel}>
-                    <Square size={14} fill="currentColor" />
-                    <span>{t("common.stop")}</span>
-                  </button>
-                ) : (
-                  <>{sharedTurnLabel && <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>{sharedTurnLabel}</span>}
-                  <button
-                    className="btn btn-primary"
-                    onClick={handleSend}
-                    disabled={!canSend || sharedTurnBusy}
-                  >
-                    <span>{t("common.send")}</span>
-                    <SendHorizontal size={15} strokeWidth={2} />
-                  </button></>
-                )}
+                <div className="spatial-composer-right">
+                  <div className="composer-selector model-selector">
+                    <ComposerDropdown
+                      menuId="model"
+                      headerTitle="Model"
+                      icon={<BrainCircuit size={14} strokeWidth={1.8} />}
+                      triggerLabel={selectedModelLabel}
+                      items={modelMenuItems}
+                      open={composerMenuOpen === "model"}
+                      onOpenChange={(open) => setComposerMenuOpen(open ? "model" : null)}
+                      onSelect={(id) => setSelectedModelOverride(id === defaultModelItemId ? "" : id)}
+                      disabled={running}
+                      searchPlaceholder={t("chat.modelSelectPlaceholder")}
+                      emptyLabel={t("ide.noResults")}
+                      placement="above"
+                      footer={
+                        <ModelUsageFooter
+                          usage={displaySessionId ? contextUsage[displaySessionId] : undefined}
+                          modelName={selectedModelLabel}
+                          onOpenUsagePanel={workbenchScope ? () => {
+                            setComposerMenuOpen(null);
+                            setWorkbenchOpenBySession((current) => ({ ...current, [workbenchScope]: true }));
+                          } : undefined}
+                        />
+                      }
+                    />
+                  </div>
+                  {running ? (
+                    <div className="chat-composer-running-actions">
+                      {input.trim().length > 0 && (
+                        <PortalButton
+                          metal
+                          className="btn btn-primary chat-send-button spatial-send-circle"
+                          onClick={handleSend}
+                          title="插话引导（不中断当前任务）"
+                          aria-label="插话引导"
+                        >
+                          <ArrowUp size={17} strokeWidth={2.3} />
+                        </PortalButton>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-danger spatial-stop-circle"
+                        onClick={handleCancel}
+                        title={t("common.stop")}
+                        aria-label={t("common.stop")}
+                      >
+                        <Square size={13} fill="currentColor" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {sharedTurnLabel && <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>{sharedTurnLabel}</span>}
+                      <PortalButton
+                        buttonRef={sendButton}
+                        metal
+                        className="btn btn-primary chat-send-button spatial-send-circle"
+                        onClick={handleSend}
+                        disabled={!canSend || sharedTurnBusy}
+                        title={t("common.send")}
+                        aria-label={t("common.send")}
+                      >
+                        <ArrowUp size={17} strokeWidth={2.3} />
+                      </PortalButton>
+                    </>
+                  )}
+                </div>
               </div>
+              </div>
+              {isDraft && (
+                <AtelierLaunchpad
+                  disabled={running}
+                  onSelectPrompt={(prompt) => {
+                    setInput((current) => mergeStarterPrompt(current, prompt));
+                    requestAnimationFrame(() => textareaRef.current?.focus());
+                  }}
+                />
+              )}
             </div>}
           </>
         ) : sessionFilter === "cli" ? (
@@ -3863,7 +3940,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   );
 }
 
-import { linkifyPaths, stripSendMarkers, isLocalPath, localFileKey, uriToNativePath } from "../../utils/linkify";
+import { linkifyPaths, stripSendMarkers, isLocalPath, localFileKey, localPathToUri, uriToNativePath } from "../../utils/linkify";
 
 function harmonyCutProjectIdFromHref(href: string | undefined): string | null {
   if (!href) return null;
@@ -3954,15 +4031,16 @@ function MessageContent({ content, onOpenHarmonyCut, onOpenArtifact, onOpenBrows
                 );
               }
               if (isLocalPath(href)) {
+                const normalizedUri = localPathToUri(uriToNativePath(href!));
                 return (
                   <a
                     href="#"
-                    data-conversation-file={href}
-                    title={href}
+                    data-conversation-file={normalizedUri}
+                    title={uriToNativePath(href!)}
                     style={{ cursor: "pointer" }}
                     onClick={(e) => {
                       e.preventDefault();
-                      onOpenArtifact?.(href!);
+                      onOpenArtifact?.(normalizedUri);
                     }}
                   >
                     {children}
@@ -3983,7 +4061,34 @@ function MessageContent({ content, onOpenHarmonyCut, onOpenArtifact, onOpenBrows
                   </a>
                 );
               }
-              return <a href={href}>{children}</a>;
+              if (href.startsWith("#")) {
+                return <a href={href}>{children}</a>;
+              }
+              if (/^mailto:/i.test(href)) {
+                return (
+                  <a
+                    href={href}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void openPath(href);
+                    }}
+                  >
+                    {children}
+                  </a>
+                );
+              }
+              // Never allow an unhandled href (e.g. relative or malformed path) to navigate the main WebView.
+              return (
+                <a
+                  href="#"
+                  title={href}
+                  onClick={(e) => {
+                    e.preventDefault();
+                  }}
+                >
+                  {children}
+                </a>
+              );
             },
             // Code blocks with language label; mermaid gets special rendering
             code: ({ className, children, ...props }) => {
@@ -4037,7 +4142,7 @@ function MessageContent({ content, onOpenHarmonyCut, onOpenArtifact, onOpenBrows
                   alt={alt || "image"}
                   className="message-image"
                   onClick={(event) => {
-                    if (src && isLocalPath(src)) onOpenArtifact?.(src);
+                    if (src && isLocalPath(src)) onOpenArtifact?.(localPathToUri(uriToNativePath(src)));
                     else if (src && /^https?:\/\//i.test(src)) onOpenBrowser?.(src, alt);
                     event.stopPropagation();
                   }}

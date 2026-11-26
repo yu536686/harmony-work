@@ -140,7 +140,7 @@ fn cli_extra_system_context(request: &HeadlessCliRequest) -> String {
 async fn resolve_cli_pool(
     state: &store::AppState,
     request: &HeadlessCliRequest,
-) -> Result<crate::pool::PoolSession, String> {
+) -> Result<crate::agent_core::models::PoolSession, String> {
     let db = state.db.lock().await;
     if let Some(requested) = request
         .pool_id
