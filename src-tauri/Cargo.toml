@@ -154,7 +154,7 @@ portable-pty = "0.8"
 
 # Windows-specific (conditional)
 [target.'cfg(target_os = "windows")'.dependencies]
-tauri = { version = "2", features = ["unstable"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon", "macos-private-api", "unstable"] }
 webview2-com = "=0.38.2"
 # Win32 API for clipboard, shell, window management
 windows = { version = "0.58", features = [

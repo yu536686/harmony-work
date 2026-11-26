@@ -58,6 +58,16 @@ pub enum WorkBuddyEvent {
     PermissionResolved {
         request_id: String,
     },
+    UserInputRequest {
+        request_id: String,
+        questions: Value,
+    },
+    UserInputResolved {
+        request_id: String,
+    },
+    TurnSteered {
+        content: String,
+    },
     ContextUsage {
         estimated_input_tokens: u32,
         total_input_budget: u32,
@@ -163,6 +173,17 @@ impl CodexEventAdapter {
     }
 
     pub fn adapt_request(&self, request: &RpcRequest) -> Option<WorkBuddyEvent> {
+        if request.method == "item/tool/requestUserInput" {
+            let questions = request
+                .params
+                .get("questions")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([]));
+            return Some(WorkBuddyEvent::UserInputRequest {
+                request_id: value_id(&request.id),
+                questions,
+            });
+        }
         let (tool_name, tool_input, description, allow_for_session) = if request.method
             == "mcpServer/elicitation/request"
         {

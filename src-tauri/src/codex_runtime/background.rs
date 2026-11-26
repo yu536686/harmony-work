@@ -25,6 +25,7 @@ pub struct CodexBackgroundOptions {
     pub event_channel: Option<String>,
     pub event_observer: Option<tokio::sync::mpsc::Sender<Value>>,
     pub extra_environment: HashMap<String, String>,
+    pub thread_scope_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -126,18 +127,30 @@ pub async fn run_codex_background(
             workspace_root.display()
         )
     })?;
+    let thread_key = options
+        .thread_scope_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(session_id);
     let existing_thread = codex
         .sessions()
-        .get(session_id)
+        .get(thread_key)
         .map_err(|error| error.to_string())?
         .map(|binding| binding.codex_thread_id);
-    let prior_messages = if existing_thread.is_none() {
+    let prior_messages = if existing_thread.is_none() && options.thread_scope_id.is_none() {
         let db = state.db.lock().await;
-        db.get_messages_latest(session_id, 12)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|message| (message.role, message.content))
-            .collect()
+        let raw = db.get_messages_latest(session_id, 12).unwrap_or_default();
+        // Respect /new context-reset dividers: only include messages after the latest divider.
+        let mut collected = Vec::new();
+        for message in raw.into_iter().rev() {
+            if message.content.contains("── 已开启新对话") {
+                break;
+            }
+            collected.push((message.role, message.content));
+        }
+        collected.reverse();
+        collected
     } else {
         Vec::new()
     };
@@ -197,7 +210,7 @@ pub async fn run_codex_background(
     });
     let result = codex
         .execute_headless_observed(
-            session_id,
+            thread_key,
             CodexExecOptions {
                 workspace_root,
                 provider,

@@ -216,23 +216,3 @@ mod tests {
     }
 }
 
-/// Manually trigger a heartbeat agent run.
-#[tauri::command]
-pub async fn trigger_heartbeat(state: State<'_, AppState>) -> Result<(), String> {
-    let (prompt, enabled) = {
-        let settings = state.settings.lock().await;
-        (
-            settings.heartbeat_prompt.clone(),
-            settings.heartbeat_enabled,
-        )
-    };
-    if !enabled {
-        return Err("Heartbeat is not enabled in settings".into());
-    }
-    let state_ref = (*state).clone();
-    tokio::spawn(async move {
-        let _ = crate::coordination::heartbeat::dispatch_heartbeat(&state_ref, &prompt, "internal")
-            .await;
-    });
-    Ok(())
-}

@@ -106,6 +106,7 @@ const DEFAULT_SETTINGS: SettingsData = {
   wecom_bot_id: "",
   wecom_bot_secret: "",
   wecom_enabled: false,
+  wecom_owner_user_id: "",
   wechat_enabled: false,
   wechat_gateway_token: "",
   wechat_gateway_port: 18789,
@@ -1891,39 +1892,6 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
               {t("settings.piscisPersonalPromptDesc")}
             </p>
           </div>
-          <div className="form-group" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <div>
-              <div style={{ fontWeight: 500, color: "var(--text-primary)" }}>{t("settings.heartbeatEnabled")}</div>
-              <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{t("settings.heartbeatEnabledDesc")}</div>
-            </div>
-            <input type="checkbox" checked={form.heartbeat_enabled ?? false} onChange={(e) => update("heartbeat_enabled", e.target.checked)} />
-          </div>
-          {form.heartbeat_enabled && (
-            <>
-              <div className="form-group">
-                <label className="label">{t("settings.heartbeatInterval")}</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={form.heartbeat_interval_mins ?? 30}
-                  onChange={(e) => update("heartbeat_interval_mins", Math.max(1, Number(e.target.value)))}
-                />
-              </div>
-              <div className="form-group">
-                <label className="label">{t("settings.heartbeatPrompt")}</label>
-                <textarea
-                  className="input"
-                  rows={3}
-                  value={form.heartbeat_prompt ?? ""}
-                  placeholder={t("settings.heartbeatPromptPlaceholder")}
-                  onChange={(e) => update("heartbeat_prompt", e.target.value)}
-                  style={{ resize: "vertical", fontFamily: "inherit" }}
-                />
-              </div>
-            </>
-          )}
         </section>
 
         {/* Memory Management */}
@@ -2203,6 +2171,15 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
                 <div className="form-group">
                   <label className="label">{t("settings.wecomBotSecret")}</label>
                   <input className="input" type={showKeys ? "text" : "password"} value={form.wecom_bot_secret ?? ""} onChange={(e) => update("wecom_bot_secret", e.target.value)} placeholder="SECRET" />
+                </div>
+                <div className="form-group">
+                  <label className="label">主用户企微 UserID（群聊工作分身权限）</label>
+                  <input
+                    className="input"
+                    value={form.wecom_owner_user_id ?? ""}
+                    placeholder="填写你的企业微信 UserID；群聊中你本人享有完整权限，其他群成员默认只读安全模式"
+                    onChange={(e) => update("wecom_owner_user_id", e.target.value)}
+                  />
                 </div>
                 <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: 0.5, marginTop: 12, marginBottom: 4 }}>
                   {t("settings.imChannelLabel")}

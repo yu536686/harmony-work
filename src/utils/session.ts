@@ -21,11 +21,19 @@ export function classifyMainChatSession(
 }
 
 /** User-visible in the main Chat sidebar for the given filter tab. */
+/** Scheduled task execution sessions (shown in Task Center, hidden from sidebar IM rail). */
+export function isScheduledTaskSession(
+  session: { source?: string | null; id?: string | null } | undefined | null,
+): boolean {
+  if (!session) return false;
+  return session.source === "scheduled_task" || (session.id ?? "").startsWith("sched_");
+}
+
 export function isMainChatVisibleSession(
   session: { source?: string | null; id?: string | null; title?: string | null } | undefined | null,
   filter: MainChatSessionKind = "chat",
 ): boolean {
-  if (!session || isInternalSession(session)) return false;
+  if (!session || isInternalSession(session) || isScheduledTaskSession(session)) return false;
   return classifyMainChatSession(session) === filter;
 }
 
@@ -46,6 +54,7 @@ export function isInternalSession(session: { source?: string | null; id?: string
     || session.source === "codex_heartbeat_global"
     || session.source === "codex_heartbeat_pool"
     || session.source === "codex_staffdeck"
+
     || session.source === "piscis_inbox_global"
     || session.source === "piscis_inbox_pool"
     || session.source === "piscis_internal"

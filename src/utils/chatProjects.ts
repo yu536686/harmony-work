@@ -1,5 +1,5 @@
 import type { Session } from "../services/tauri";
-import { classifyMainChatSession, isInternalSession } from "./session";
+import { classifyMainChatSession, isInternalSession, isScheduledTaskSession } from "./session";
 
 export type ChatProjectKind = "workspace" | "im" | "unassigned";
 
@@ -104,7 +104,7 @@ export function buildChatProjects({
   };
 
   for (const item of sessions) {
-    if (isInternalSession(item)) continue;
+    if (isInternalSession(item) || isScheduledTaskSession(item)) continue;
     const kind = classifyMainChatSession(item);
     if (kind === "im") {
       imProject.sessions.push(item);

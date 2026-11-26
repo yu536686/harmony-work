@@ -19,7 +19,6 @@
 import { configureStore } from "@reduxjs/toolkit";
 
 import { sessionsSlice, chatSlice, schedulerSlice } from "./slices/chat";
-import { koiSlice, poolSlice, boardSlice } from "./slices/pool";
 import { memorySlice, skillsSlice, settingsSlice } from "./slices/config";
 
 // Public type re-exports so `import { ToolStep } from "../store"` keeps
@@ -33,9 +32,6 @@ export type {
   ContextUsageSnapshot,
   LayeredTokenBreakdownSnapshot,
 } from "./slices/chat";
-export { POOL_DEFAULT_CAPACITY } from "./slices/pool";
-export type { PondSubTab } from "./slices/pool";
-export { parseMentions, hasMentions } from "./slices/pool";
 
 // ---------------------------------------------------------------------------
 // Store
@@ -49,9 +45,6 @@ export const store = configureStore({
     skills: skillsSlice.reducer,
     scheduler: schedulerSlice.reducer,
     settings: settingsSlice.reducer,
-    koi: koiSlice.reducer,
-    pool: poolSlice.reducer,
-    board: boardSlice.reducer,
   },
 });
 
@@ -68,6 +61,3 @@ export const memoryActions = memorySlice.actions;
 export const skillsActions = skillsSlice.actions;
 export const schedulerActions = schedulerSlice.actions;
 export const settingsActions = settingsSlice.actions;
-export const koiActions = koiSlice.actions;
-export const poolActions = poolSlice.actions;
-export const boardActions = boardSlice.actions;

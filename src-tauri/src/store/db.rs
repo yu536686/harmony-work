@@ -195,6 +195,10 @@ pub struct Memory {
     /// Defaults to "fact" for legacy rows and untyped saves.
     #[serde(default = "default_memory_kind")]
     pub kind: String,
+    #[serde(default = "default_memory_visibility")]
+    pub visibility: String,
+    #[serde(default)]
+    pub has_embedding: bool,
     /// Phase 4d: FEC anchor — session this memory was derived from.
     #[serde(default)]
     pub evidence_session_id: Option<String>,
@@ -223,11 +227,16 @@ fn default_memory_kind() -> String {
     "fact".to_string()
 }
 
+fn default_memory_visibility() -> String {
+    "private".to_string()
+}
+
 /// Phase 4d: optional structured fields for [`Database::save_memory_structured`].
 /// All defaults preserve legacy `save_memory` behaviour.
 #[derive(Debug, Clone, Default)]
 pub struct MemorySaveExtras {
     pub kind: Option<String>,
+    pub visibility: Option<String>,
     pub evidence_session_id: Option<String>,
     pub evidence_tool_use_id: Option<String>,
 }
@@ -1148,8 +1157,13 @@ impl Database {
             "UPDATE memories SET last_seen_at = updated_at WHERE last_seen_at IS NULL",
             [],
         );
+        let _ = self.conn.execute(
+            "ALTER TABLE memories ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'",
+            [],
+        );
         let _ = self.conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_memories_kind ON memories(owner_id, kind);\
+             CREATE INDEX IF NOT EXISTS idx_memories_visibility ON memories(owner_id, visibility);\
              CREATE INDEX IF NOT EXISTS idx_memories_evidence_session ON memories(evidence_session_id);"
         );
 
@@ -2201,7 +2215,7 @@ impl Database {
 
     pub fn list_memories(&self) -> Result<Vec<Memory>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, created_at, updated_at, kind, evidence_session_id, evidence_tool_use_id, last_seen_at \
+            "SELECT id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, created_at, updated_at, kind, evidence_session_id, evidence_tool_use_id, last_seen_at, COALESCE(visibility, 'private'), (embedding IS NOT NULL) \
              FROM memories ORDER BY COALESCE(last_seen_at, updated_at, created_at) DESC, updated_at DESC, confidence DESC"
         )?;
         let rows = stmt.query_map([], Self::map_memory)?;
@@ -2212,7 +2226,7 @@ impl Database {
     /// List memories filtered by owner_id.
     pub fn list_memories_for_owner(&self, owner_id: &str) -> Result<Vec<Memory>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, created_at, updated_at, kind, evidence_session_id, evidence_tool_use_id, last_seen_at \
+            "SELECT id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, created_at, updated_at, kind, evidence_session_id, evidence_tool_use_id, last_seen_at, COALESCE(visibility, 'private'), (embedding IS NOT NULL) \
              FROM memories WHERE owner_id = ?1 ORDER BY COALESCE(last_seen_at, updated_at, created_at) DESC, updated_at DESC, confidence DESC"
         )?;
         let rows = stmt.query_map(params![owner_id], Self::map_memory)?;
@@ -2249,6 +2263,10 @@ impl Database {
             kind: r
                 .get::<_, String>(11)
                 .unwrap_or_else(|_| "fact".to_string()),
+            visibility: r
+                .get::<_, String>(15)
+                .unwrap_or_else(|_| "private".to_string()),
+            has_embedding: r.get::<_, i64>(16).unwrap_or(0) != 0,
             evidence_session_id: r.get::<_, Option<String>>(12).unwrap_or(None),
             evidence_tool_use_id: r.get::<_, Option<String>>(13).unwrap_or(None),
             last_seen_at: r
@@ -2318,6 +2336,10 @@ impl Database {
         extras: MemorySaveExtras,
     ) -> Result<Memory> {
         let kind = extras.kind.unwrap_or_else(|| "fact".to_string());
+        let visibility = match extras.visibility.as_deref() {
+            Some("work_shared") => "work_shared".to_string(),
+            _ => "private".to_string(),
+        };
         if let Some(existing) = self.find_similar_memory(content, category, owner_id)? {
             let now = Utc::now();
             let now_str = now.to_rfc3339();
@@ -2358,6 +2380,8 @@ impl Database {
                 scope_id: existing.scope_id,
                 project_scope_id: existing.project_scope_id,
                 kind: existing.kind,
+                visibility: existing.visibility,
+                has_embedding: !content_changed && existing.has_embedding,
                 evidence_session_id: existing.evidence_session_id,
                 evidence_tool_use_id: existing.evidence_tool_use_id,
                 last_seen_at: Some(now),
@@ -2374,8 +2398,8 @@ impl Database {
         let now = Utc::now();
         let now_str = now.to_rfc3339();
         self.conn.execute(
-            "INSERT INTO memories (id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, kind, evidence_session_id, evidence_tool_use_id, last_seen_at, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13)",
+            "INSERT INTO memories (id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, kind, visibility, evidence_session_id, evidence_tool_use_id, last_seen_at, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?14)",
             params![
                 id,
                 content,
@@ -2387,6 +2411,7 @@ impl Database {
                 scope_id,
                 project_scope_id,
                 kind,
+                visibility,
                 extras.evidence_session_id.as_deref(),
                 extras.evidence_tool_use_id.as_deref(),
                 now_str,
@@ -2404,6 +2429,8 @@ impl Database {
             scope_id: scope_id.to_string(),
             project_scope_id: project_scope_id.map(String::from),
             kind,
+            visibility,
+            has_embedding: false,
             evidence_session_id: extras.evidence_session_id,
             evidence_tool_use_id: extras.evidence_tool_use_id,
             last_seen_at: Some(now),
@@ -2414,6 +2441,31 @@ impl Database {
 
     /// Find a memory in the same category+owner that has high content overlap with the given text.
     /// Uses word-level Jaccard similarity (threshold: 0.6).
+    fn memory_text_grams(text: &str) -> std::collections::HashSet<String> {
+        let normalized = text.trim().to_lowercase();
+        let mut grams = std::collections::HashSet::new();
+        for token in normalized
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| !t.is_empty())
+        {
+            if token.is_ascii() {
+                if token.len() >= 2 {
+                    grams.insert(token.to_string());
+                }
+            } else {
+                let chars: Vec<char> = token.chars().collect();
+                if chars.len() == 1 {
+                    grams.insert(chars[0].to_string());
+                } else {
+                    for window in chars.windows(2) {
+                        grams.insert(window.iter().collect());
+                    }
+                }
+            }
+        }
+        grams
+    }
+
     fn find_similar_memory(
         &self,
         content: &str,
@@ -2421,30 +2473,174 @@ impl Database {
         owner_id: &str,
     ) -> Result<Option<Memory>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, created_at, updated_at \
+            "SELECT id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, created_at, updated_at, kind, evidence_session_id, evidence_tool_use_id, last_seen_at, COALESCE(visibility, 'private'), (embedding IS NOT NULL) \
              FROM memories WHERE category = ?1 AND owner_id = ?2 ORDER BY updated_at DESC LIMIT 50"
         )?;
         let rows = stmt.query_map(params![category, owner_id], Self::map_memory)?;
 
-        let new_words: std::collections::HashSet<&str> = content.split_whitespace().collect();
-        if new_words.is_empty() {
+        let new_grams = Self::memory_text_grams(content);
+        if new_grams.is_empty() {
             return Ok(None);
         }
 
         for mem in rows.flatten() {
-            let existing_words: std::collections::HashSet<&str> =
-                mem.content.split_whitespace().collect();
-            if existing_words.is_empty() {
+            if mem.content.trim() == content.trim() {
+                return Ok(Some(mem));
+            }
+            let existing_grams = Self::memory_text_grams(&mem.content);
+            if existing_grams.is_empty() {
                 continue;
             }
-            let intersection = new_words.intersection(&existing_words).count();
-            let union = new_words.union(&existing_words).count();
+            let intersection = new_grams.intersection(&existing_grams).count();
+            let union = new_grams.union(&existing_grams).count();
             let jaccard = intersection as f64 / union as f64;
-            if jaccard >= 0.6 {
+            if jaccard >= 0.62 {
                 return Ok(Some(mem));
             }
         }
         Ok(None)
+    }
+
+    pub fn update_memory(
+        &self,
+        id: &str,
+        content: Option<&str>,
+        category: Option<&str>,
+        kind: Option<&str>,
+        visibility: Option<&str>,
+    ) -> Result<Memory> {
+        let existing = self
+            .conn
+            .query_row(
+                "SELECT id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, created_at, updated_at, kind, evidence_session_id, evidence_tool_use_id, last_seen_at, COALESCE(visibility, 'private'), (embedding IS NOT NULL) \
+                 FROM memories WHERE id = ?1",
+                params![id],
+                Self::map_memory,
+            )
+            .optional()?
+            .ok_or_else(|| anyhow::anyhow!("Memory not found: {id}"))?;
+        let next_content = content.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(&existing.content);
+        let next_category = category.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(&existing.category);
+        let next_kind = kind.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(&existing.kind);
+        let next_visibility = match visibility {
+            Some("work_shared") => "work_shared",
+            Some("private") => "private",
+            _ => existing.visibility.as_str(),
+        };
+        let content_changed = next_content != existing.content;
+        let now = Utc::now();
+        let now_str = now.to_rfc3339();
+        if content_changed {
+            self.conn.execute(
+                "UPDATE memories SET content = ?1, category = ?2, kind = ?3, visibility = ?4, updated_at = ?5, last_seen_at = ?5, embedding = NULL WHERE id = ?6",
+                params![next_content, next_category, next_kind, next_visibility, now_str, id],
+            )?;
+        } else {
+            self.conn.execute(
+                "UPDATE memories SET category = ?1, kind = ?2, visibility = ?3, updated_at = ?4, last_seen_at = ?4 WHERE id = ?5",
+                params![next_category, next_kind, next_visibility, now_str, id],
+            )?;
+        }
+        Ok(Memory {
+            id: existing.id,
+            content: next_content.to_string(),
+            category: next_category.to_string(),
+            confidence: existing.confidence,
+            source_session_id: existing.source_session_id,
+            memory_type: existing.memory_type,
+            owner_id: existing.owner_id,
+            scope_type: existing.scope_type,
+            scope_id: existing.scope_id,
+            project_scope_id: existing.project_scope_id,
+            kind: next_kind.to_string(),
+            visibility: next_visibility.to_string(),
+            has_embedding: !content_changed && existing.has_embedding,
+            evidence_session_id: existing.evidence_session_id,
+            evidence_tool_use_id: existing.evidence_tool_use_id,
+            last_seen_at: Some(now),
+            created_at: existing.created_at,
+            updated_at: now,
+        })
+    }
+
+    fn is_polluted_heartbeat_memory(content: &str) -> bool {
+        let lower = content.to_lowercase();
+        lower.contains("codex_heartbeat_global")
+            || lower.contains("staff_project_list")
+            || lower.contains("staff_task_list")
+            || content.contains("小亨例行项目巡查流程")
+            || content.contains("后台巡检任务")
+            || (content.contains("唯一 Agent 运行时") && content.contains("staff_*"))
+    }
+
+    pub fn count_memory_stats(&self, owner_id: &str) -> Result<(usize, usize, usize, usize)> {
+        let all = self.list_memories_for_owner(owner_id)?;
+        let total = all.len();
+        let embedded = all.iter().filter(|m| m.has_embedding).count();
+        let work_shared = all.iter().filter(|m| m.visibility == "work_shared").count();
+        let polluted = all.iter().filter(|m| Self::is_polluted_heartbeat_memory(&m.content)).count();
+        Ok((total, embedded, work_shared, polluted))
+    }
+
+    pub fn cleanup_polluted_heartbeat_memories(&self) -> Result<usize> {
+        let all = self.list_memories_for_owner("xiaoheng")?;
+        let mut removed = 0usize;
+        for m in all {
+            if Self::is_polluted_heartbeat_memory(&m.content) {
+                self.delete_memory(&m.id)?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
+    pub fn list_memories_missing_embeddings(&self, owner_id: &str, limit: usize) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, content FROM memories WHERE owner_id = ?1 AND embedding IS NULL ORDER BY updated_at DESC LIMIT ?2"
+        )?;
+        let rows = stmt.query_map(params![owner_id, limit as i64], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// Fast local recall (<2ms) for turn startup context injection.
+    /// When `work_shared_only` is true (e.g. WeCom group avatar), strictly excludes private memories.
+    pub fn recall_memories_for_turn(
+        &self,
+        owner_id: &str,
+        query: &str,
+        work_shared_only: bool,
+        limit: usize,
+    ) -> Result<Vec<Memory>> {
+        let all = self.list_memories_for_owner(owner_id)?;
+        let q_lower = query.trim().to_lowercase();
+        let q_grams = Self::memory_text_grams(&q_lower);
+        let mut scored: Vec<(Memory, f64)> = all
+            .into_iter()
+            .filter(|m| !Self::is_polluted_heartbeat_memory(&m.content))
+            .filter(|m| !work_shared_only || m.visibility == "work_shared")
+            .map(|m| {
+                let hay = format!("{} {}", m.content.to_lowercase(), m.category.to_lowercase());
+                let lexical = if !q_lower.is_empty() && hay.contains(&q_lower) {
+                    1.0
+                } else if !q_grams.is_empty() {
+                    let matched = q_grams.iter().filter(|g| hay.contains(g.as_str())).count();
+                    matched as f64 / q_grams.len() as f64
+                } else {
+                    0.0
+                };
+                let kind_bonus = match m.kind.as_str() {
+                    "preference" | "decision" => 0.18,
+                    "error_learned" => 0.12,
+                    _ => 0.05,
+                };
+                let score = lexical * 0.68 + m.confidence.clamp(0.0, 1.0) * 0.18 + kind_bonus;
+                (m, score)
+            })
+            .collect();
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok(scored.into_iter().take(limit).map(|(m, _)| m).collect())
     }
 
     pub fn delete_memory(&self, id: &str) -> Result<()> {
@@ -2554,11 +2750,11 @@ impl Database {
                 Some(memory) => {
                     tx.execute("DELETE FROM memory_tombstones WHERE id = ?1", params![change.id])?;
                     tx.execute(
-                        "INSERT INTO memories (id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, kind, evidence_session_id, evidence_tool_use_id, last_seen_at, created_at, updated_at) \
-                         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, NULL, NULL, ?10, ?11, ?12) \
-                         ON CONFLICT(id) DO UPDATE SET content=excluded.content, category=excluded.category, confidence=excluded.confidence, scope_type=excluded.scope_type, scope_id=excluded.scope_id, project_scope_id=excluded.project_scope_id, kind=excluded.kind, last_seen_at=excluded.last_seen_at, updated_at=excluded.updated_at, embedding=NULL",
+                        "INSERT INTO memories (id, content, category, confidence, source_session_id, owner_id, scope_type, scope_id, project_scope_id, kind, visibility, evidence_session_id, evidence_tool_use_id, last_seen_at, created_at, updated_at) \
+                         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10, NULL, NULL, ?11, ?12, ?13) \
+                         ON CONFLICT(id) DO UPDATE SET content=excluded.content, category=excluded.category, confidence=excluded.confidence, scope_type=excluded.scope_type, scope_id=excluded.scope_id, project_scope_id=excluded.project_scope_id, kind=excluded.kind, visibility=excluded.visibility, last_seen_at=excluded.last_seen_at, updated_at=excluded.updated_at, embedding=NULL",
                         params![memory.id, memory.content, memory.category, memory.confidence,
-                            memory.owner_id, memory.scope_type, memory.scope_id, memory.project_scope_id, memory.kind,
+                            memory.owner_id, memory.scope_type, memory.scope_id, memory.project_scope_id, memory.kind, memory.visibility,
                             memory.last_seen_at.map(|time| time.to_rfc3339()),
                             memory.created_at.to_rfc3339(), memory.updated_at.to_rfc3339()],
                     )?;
@@ -2623,6 +2819,8 @@ impl Database {
                     kind: r
                         .get::<_, String>(12)
                         .unwrap_or_else(|_| "fact".to_string()),
+                    visibility: "private".to_string(),
+                    has_embedding: true,
                     evidence_session_id: r.get::<_, Option<String>>(13).unwrap_or(None),
                     evidence_tool_use_id: r.get::<_, Option<String>>(14).unwrap_or(None),
                     last_seen_at: r

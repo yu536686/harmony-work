@@ -348,6 +348,9 @@ fn apply_settings_patch(settings: &mut Settings, updates: &Value) {
     if let Some(v) = updates["wecom_enabled"].as_bool() {
         settings.wecom_enabled = v;
     }
+    if let Some(v) = updates["wecom_owner_user_id"].as_str() {
+        settings.wecom_owner_user_id = v.trim().to_string();
+    }
     // DingTalk
     if let Some(v) = updates["dingtalk_app_key"].as_str() {
         settings.dingtalk_app_key = v.to_string();

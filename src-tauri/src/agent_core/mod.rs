@@ -2,7 +2,6 @@
 //! StaffDeck, IM and headless execution.
 
 pub mod approval;
-pub mod heartbeat;
 pub mod host;
 pub mod integration;
 pub mod models;

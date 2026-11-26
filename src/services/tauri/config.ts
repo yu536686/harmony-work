@@ -53,6 +53,7 @@ export interface Settings {
   wecom_bot_id: string;
   wecom_bot_secret: string;
   wecom_enabled: boolean;
+  wecom_owner_user_id?: string;
   dingtalk_app_key: string;
   dingtalk_app_secret: string;
   dingtalk_robot_code: string;
@@ -203,6 +204,8 @@ export const settingsApi = {
 // Memory
 // ---------------------------------------------------------------------------
 
+export type MemoryVisibility = "private" | "work_shared";
+
 export interface Memory {
   id: string;
   content: string;
@@ -210,18 +213,55 @@ export interface Memory {
   confidence: number;
   source_session_id?: string | null;
   kind?: string;
+  visibility?: MemoryVisibility;
+  has_embedding?: boolean;
   evidence_session_id?: string | null;
   last_seen_at?: string | null;
   created_at: string;
   updated_at: string;
 }
 
+export interface MemoryHealth {
+  total: number;
+  embedded: number;
+  work_shared: number;
+  private_count: number;
+  embedding_model: string;
+  has_api_key: boolean;
+  polluted_heartbeat_count: number;
+}
+
 export const memoryApi = {
-  list: () => invoke<{ memories: Memory[]; total: number }>("list_memories"),
-  add: (content: string, category?: string, confidence?: number) =>
-    invoke<Memory>("add_memory", { content, category, confidence }),
+  list: () => invoke<{ memories: Memory[]; total: number; health?: MemoryHealth }>("list_memories"),
+  add: (
+    content: string,
+    category?: string,
+    confidence?: number,
+    kind?: string,
+    visibility?: MemoryVisibility,
+  ) =>
+    invoke<Memory>("add_memory", {
+      content,
+      category,
+      confidence,
+      ...(kind ? { kind } : {}),
+      ...(visibility ? { visibility } : {}),
+    }),
+  update: (
+    memoryId: string,
+    updates: {
+      content?: string;
+      category?: string;
+      kind?: string;
+      visibility?: MemoryVisibility;
+    },
+  ) => invoke<Memory>("update_memory", { memoryId, ...updates }),
   delete: (memoryId: string) => invoke<void>("delete_memory", { memoryId }),
   clear: () => invoke<void>("clear_memories"),
+  rebuildEmbeddings: () =>
+    invoke<{ indexed: number; failed: number; total_missing: number }>("rebuild_memory_embeddings"),
+  cleanupPolluted: () =>
+    invoke<{ removed: number }>("cleanup_polluted_memories"),
   /** Run the nightly Memory Consolidation (Dream) task immediately. */
   runConsolidationNow: () => invoke<string>("run_memory_consolidation_now", {}),
   /** Session-scoped lightweight consolidation after a long chat. */

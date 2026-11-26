@@ -352,6 +352,8 @@ pub struct Settings {
     /// WeCom enabled
     #[serde(default)]
     pub wecom_enabled: bool,
+    #[serde(default)]
+    pub wecom_owner_user_id: String,
 
     /// DingTalk App Key
     #[serde(default)]
@@ -704,9 +706,7 @@ fn default_koi_timeout_secs() -> u32 {
 fn default_heartbeat_interval() -> u32 {
     30
 }
-fn default_heartbeat_enabled() -> bool {
-    true
-}
+fn default_heartbeat_enabled() -> bool { false }
 pub fn default_heartbeat_prompt() -> String {
     "这是小亨的例行项目巡查。当前唯一 Agent 运行时是 Codex，项目与人员调度只使用 WorkBuddy MCP Host 的 staff_* 工具。\n\n\
      1. 调用 staff_project_list 读取所有 active 项目及其 orgSpec。\n\
@@ -817,6 +817,7 @@ impl Default for Settings {
             wecom_bot_id: String::new(),
             wecom_bot_secret: String::new(),
             wecom_enabled: false,
+            wecom_owner_user_id: String::new(),
             dingtalk_app_key: String::new(),
             dingtalk_app_secret: String::new(),
             dingtalk_robot_code: String::new(),
@@ -1248,6 +1249,7 @@ pub const CLOUD_EXCLUDED_SETTING_KEYS: &[&str] = &[
     "wecom_bot_id",
     "wecom_bot_secret",
     "wecom_enabled",
+    "wecom_owner_user_id",
     "dingtalk_app_key",
     "dingtalk_app_secret",
     "dingtalk_robot_code",

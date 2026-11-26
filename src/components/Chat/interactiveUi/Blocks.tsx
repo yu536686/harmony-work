@@ -1,7 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { koiApi, poolApi } from "../../../services/tauri";
-import type { KoiDefinition, PoolSession } from "../../../services/tauri";
 import type { UiBlock, UiButton } from "./protocol";
 
 export function TextBlock({ block }: { block: UiBlock }) {
@@ -286,109 +284,7 @@ export function TagsBlock({
   );
 }
 
-export function KoiPickerBlock({
-  block,
-  value,
-  onChange,
-  disabled,
-  error,
-}: {
-  block: UiBlock;
-  value: string[];
-  onChange: (v: string[]) => void;
-  disabled: boolean;
-  error?: string;
-}) {
-  const [kois, setKois] = useState<KoiDefinition[]>([]);
-  useEffect(() => {
-    koiApi.list().then(setKois).catch(() => {});
-  }, []);
 
-  const suggested = new Set(block.suggestions || []);
-  const sorted = useMemo(
-    () =>
-      [...kois].sort((a, b) => {
-        const aS = suggested.has(a.id) ? 0 : 1;
-        const bS = suggested.has(b.id) ? 0 : 1;
-        return aS - bS;
-      }),
-    [kois, suggested],
-  );
-
-  const toggle = (id: string) => {
-    const has = value.includes(id);
-    if (has) onChange(value.filter((x) => x !== id));
-    else {
-      if (typeof block.max === "number" && value.length >= block.max) return;
-      onChange([...value, id]);
-    }
-  };
-
-  return (
-    <fieldset className={`ic-fieldset${error ? " ic-field-error" : ""}`}>
-      {block.label && <legend className="ic-legend">{block.label}</legend>}
-      <div className="ic-koi-grid">
-        {sorted.map((k) => (
-          <button
-            key={k.id}
-            type="button"
-            className={`ic-koi-card${value.includes(k.id) ? " ic-koi-selected" : ""}`}
-            onClick={() => !disabled && toggle(k.id)}
-            disabled={disabled}
-            style={{ borderColor: value.includes(k.id) ? k.color : undefined }}
-          >
-            <span className="ic-koi-icon" style={{ background: k.color }}>{k.icon}</span>
-            <span className="ic-koi-name">{k.name}</span>
-            <span className="ic-koi-desc">
-              {k.description.slice(0, 40)}
-              {k.description.length > 40 ? "..." : ""}
-            </span>
-            {suggested.has(k.id) && <span className="ic-koi-badge">Recommended</span>}
-          </button>
-        ))}
-        {kois.length === 0 && <span className="ic-muted">No people available</span>}
-      </div>
-      {error && <span className="ic-error">{error}</span>}
-    </fieldset>
-  );
-}
-
-export function ProjectPickerBlock({
-  block,
-  value,
-  onChange,
-  disabled,
-  error,
-}: {
-  block: UiBlock;
-  value: string;
-  onChange: (v: string) => void;
-  disabled: boolean;
-  error?: string;
-}) {
-  const [projects, setProjects] = useState<PoolSession[]>([]);
-  useEffect(() => {
-    poolApi.listSessions().then(setProjects).catch(() => {});
-  }, []);
-
-  const statusIcon = (s: string) => (s === "active" ? "🟢" : s === "paused" ? "🟡" : "⚪");
-
-  return (
-    <div className={`ic-field${error ? " ic-field-error" : ""}`}>
-      {block.label && <label className="ic-label">{block.label}</label>}
-      <select className="ic-select" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
-        <option value="">—</option>
-        {block.allow_new && <option value="__new__">+ New project</option>}
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {statusIcon(p.status)} {p.name} [{p.status}]
-          </option>
-        ))}
-      </select>
-      {error && <span className="ic-error">{error}</span>}
-    </div>
-  );
-}
 
 export function ActionsBlock({
   block,

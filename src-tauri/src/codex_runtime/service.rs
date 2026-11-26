@@ -89,6 +89,13 @@ enum PendingApprovalKind {
     McpTool { allow_for_session: bool },
 }
 
+#[derive(Debug, Clone)]
+struct PendingUserInput {
+    rpc_id: Value,
+    thread_id: String,
+    route: TurnRoute,
+}
+
 #[derive(Debug)]
 struct PendingApproval {
     rpc_id: Value,
@@ -293,6 +300,7 @@ fn collect_artifact_candidates(value: &Value, candidates: &mut Vec<CodexArtifact
     }
 }
 
+#[allow(dead_code)]
 fn extract_staff_task_id(result: &str) -> Option<String> {
     fn visit(value: &Value) -> Option<String> {
         match value {
@@ -603,6 +611,7 @@ pub struct CodexRuntimeState {
     environment: Arc<Mutex<HashMap<String, String>>>,
     subscribers: Arc<Mutex<HashMap<String, TurnSubscriber>>>,
     pending_approvals: Arc<Mutex<HashMap<String, PendingApproval>>>,
+    pending_user_inputs: Arc<Mutex<HashMap<String, PendingUserInput>>>,
     approval_preferences: Arc<Mutex<HashMap<String, (TurnRoute, ApprovalPreferences)>>>,
     event_adapter: Arc<Mutex<CodexEventAdapter>>,
     active_turns: Arc<Mutex<HashMap<String, ActiveCodexTurn>>>,
@@ -727,6 +736,7 @@ impl CodexRuntimeState {
             environment: Arc::new(Mutex::new(HashMap::new())),
             subscribers: Arc::new(Mutex::new(HashMap::new())),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
+            pending_user_inputs: Arc::new(Mutex::new(HashMap::new())),
             approval_preferences: Arc::new(Mutex::new(HashMap::new())),
             event_adapter: Arc::new(Mutex::new(CodexEventAdapter::default())),
             active_turns: Arc::new(Mutex::new(HashMap::new())),
@@ -1366,6 +1376,84 @@ impl CodexRuntimeState {
         }
     }
 
+    pub async fn active_session_ids(&self) -> Vec<String> {
+        self.active_turns.lock().await.keys().cloned().collect()
+    }
+
+    pub async fn steer_turn(
+        &self,
+        workbuddy_session_id: &str,
+        text: &str,
+    ) -> Result<bool, CodexRuntimeStateError> {
+        let active = self.active_turns.lock().await.get(workbuddy_session_id).cloned();
+        let Some(active) = active else {
+            return Ok(false);
+        };
+        if active.cancellation.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let (Some(process_id), Some(thread_id), Some(turn_id)) =
+            (active.process_id, active.thread_id, active.turn_id)
+        else {
+            return Ok(false);
+        };
+        let process = {
+            let guard = self.process.lock().await;
+            guard.as_ref().filter(|p| p.id() == process_id).cloned()
+        };
+        let Some(process) = process else {
+            return Ok(false);
+        };
+        let params = serde_json::json!({
+            "threadId": thread_id,
+            "expectedTurnId": turn_id,
+            "input": [{ "type": "text", "text": text }],
+        });
+        match process.client().request("turn/steer", params).await {
+            Ok(_) => Ok(true),
+            Err(error) => {
+                tracing::warn!(%error, session_id = workbuddy_session_id, "Codex turn/steer fell back (turn may have completed)");
+                Ok(false)
+            }
+        }
+    }
+
+    pub async fn respond_user_input(
+        &self,
+        request_id: &str,
+        answers: Value,
+        cancelled: bool,
+    ) -> Result<bool, CodexRuntimeStateError> {
+        let pending = self.pending_user_inputs.lock().await.remove(request_id);
+        let Some(pending) = pending else {
+            return Ok(false);
+        };
+        let process = {
+            let guard = self.process.lock().await;
+            guard
+                .as_ref()
+                .filter(|p| p.id() == pending.route.process_id)
+                .cloned()
+        };
+        if let Some(process) = process {
+            let payload = if cancelled {
+                serde_json::json!({ "answers": {} })
+            } else {
+                serde_json::json!({ "answers": answers })
+            };
+            let _ = process.client().respond(pending.rpc_id, payload).await;
+        }
+        self.dispatch_events(
+            &pending.thread_id,
+            &pending.route,
+            vec![WorkBuddyEvent::UserInputResolved {
+                request_id: request_id.to_string(),
+            }],
+        )
+        .await;
+        Ok(true)
+    }
+
     pub async fn interrupt_turn(
         &self,
         thread_id: &str,
@@ -1493,6 +1581,10 @@ impl CodexRuntimeState {
                     .lock()
                     .await
                     .retain(|_, approval| !Arc::ptr_eq(&approval.route.generation, generation));
+                self.pending_user_inputs
+                    .lock()
+                    .await
+                    .retain(|_, req| !Arc::ptr_eq(&req.route.generation, generation));
             }
         } else {
             return false;
@@ -1817,6 +1909,26 @@ impl CodexRuntimeState {
                                     .await;
                                 continue;
                             };
+                            if matches!(&event, WorkBuddyEvent::UserInputRequest { .. }) {
+                                if route.generation.load(Ordering::Relaxed) {
+                                    let _ = process
+                                        .client()
+                                        .respond(request.id, serde_json::json!({ "answers": {} }))
+                                        .await;
+                                    continue;
+                                }
+                                let request_id = rpc_id_key(&request.id);
+                                state.pending_user_inputs.lock().await.insert(
+                                    request_id,
+                                    PendingUserInput {
+                                        rpc_id: request.id,
+                                        thread_id: thread_id.clone(),
+                                        route: route.clone(),
+                                    },
+                                );
+                                state.dispatch_events(&thread_id, &route, vec![event]).await;
+                                continue;
+                            }
                             let preferences = state
                                 .approval_preferences
                                 .lock()
@@ -3104,21 +3216,30 @@ pub async fn codex_chat_send(
     developer_instructions.push_str(
         "\n交付本地文件时，请在最终回复附上文件的绝对路径链接（Windows 使用带正斜杠的 file:/// URL）。若通过命令行生成、移动或下载最终文件，请在工具确认保存成功后单独输出一行 SAVED=<实际绝对路径>，不要标记临时文件、只读文件或未成功保存的文件。",
     );
-    let self_improvement_enabled = {
+    let recalled_memories = {
         let db = app_state.db.lock().await;
-        db.get_skill("self-improvement-codex")
-            .ok().flatten().is_some_and(|skill| skill.enabled)
+        db.recall_memories_for_turn("xiaoheng", &visible_content, false, 6)
+            .unwrap_or_default()
     };
-    if self_improvement_enabled {
-        developer_instructions.push_str(
-            "\n已启用 self-improvement-codex：用户纠正了长期偏好，或非显而易见的问题已修复并验证时，先调用 WorkBuddy MCP memory_search 去重；仅在确有新且持久的教训时调用 memory_append。不要建立 .learnings 等第二记忆库，不要保存密钥或一次性任务进度。只有工具确认写入后才向用户报告已记住。",
-        );
+    if !recalled_memories.is_empty() {
+        let mut block = String::from("\n<long_term_memory>\n以下是与当前对话最相关的长期记忆（仅供参考，若用户当前指令冲突请以用户最新指令为准）：");
+        for mem in &recalled_memories {
+            let line = format!("\n- [{}|{}] {}", mem.kind, mem.category, mem.content.replace('\n', " "));
+            if block.chars().count() + line.chars().count() > 1400 {
+                break;
+            }
+            block.push_str(&line);
+        }
+        block.push_str("\n</long_term_memory>");
+        developer_instructions.push_str(&block);
     }
-    if let Some(persona) = persona_koi_id.filter(|value| !value.trim().is_empty()) {
-        developer_instructions.push_str(&format!(
-            "\n当前用户选择的人员/角色 ID 是 {persona}。在 WorkBuddy MCP 人员能力可用时读取其职责并按该角色执行。"
-        ));
-    }
+    developer_instructions.push_str(
+        "\n长期记忆规范：可使用 WorkBuddy MCP 的 memory_search / memory_append / memory_update / memory_delete 工具。遇到需要回忆用户过往偏好、历史项目约定或既有结论时，先调用 memory_search；当用户明确表达长期偏好、重要业务事实、方案决策或纠正错误时，先查重再调用 memory_append 或 memory_update 沉淀（可共享工作知识标 visibility=work_shared，私人内容标 private）。禁止保存密钥、密码或一次性任务进度，仅在工具确认成功后才回复已记住。",
+    );
+    developer_instructions.push_str(
+        "\n交互确认规范：仅当需求存在重大分歧、有多种差异明显的方案需要用户拍板，或缺少无法自行推断的关键信息时，调用 WorkBuddy MCP 的 ask_user 工具向用户弹出选项/补充卡片；常规明确任务请直接完成，不要无故打断。",
+    );
+    let _ = persona_koi_id;
     let _ = clear_plan;
     let options = CodexTurnOptions {
         content: content.clone(),
@@ -3267,37 +3388,16 @@ pub async fn codex_chat_send(
                     "skill_install" | "skill_set_enabled" | "skill_uninstall" => {
                         let _ = app.emit("skills_changed", ());
                     }
-                    "staff_status_set" => {
-                        let _ = app.emit("koi_status_changed", serde_json::json!({}));
-                        let _ = app.emit("koi_updated", serde_json::json!({}));
-                    }
-                    "staff_task_create" => {
-                        let _ = app.emit("koi_todo_updated", serde_json::json!({}));
-                        if let Some(todo_id) = extract_staff_task_id(result) {
-                            let task_app = app.clone();
-                            let task_state = app_state.clone();
-                            tauri::async_runtime::spawn(async move {
-                                if let Err(error) = crate::pool::bridge::dispatch_todo_by_id(
-                                    &task_app,
-                                    &task_state,
-                                    &todo_id,
-                                )
-                                .await
-                                {
-                                    tracing::error!(%error, %todo_id, "Codex StaffDeck dispatch failed");
-                                }
-                            });
-                        }
-                    }
-                    "staff_task_update" => {
-                        let _ = app.emit("koi_todo_updated", serde_json::json!({}));
-                    }
                     _ => {}
                 }
             }
             let terminal = is_terminal_event(&event);
             if terminal {
                 if matches!(&event, WorkBuddyEvent::Done { .. }) {
+                    crate::commands::chat::scheduler::maybe_trigger_post_turn_consolidation(
+                        &app_state,
+                        &session_id,
+                    );
                     let mut known_artifact_uris: HashSet<String> = {
                         let db = app_state.db.lock().await;
                         known_session_artifact_uris(&db, &session_id)
@@ -3416,6 +3516,75 @@ pub async fn codex_chat_cancel(
             .map_err(|error| error.to_string()),
         _ => Err("缺少 sessionId 或 threadId/turnId".to_string()),
     }
+}
+
+#[tauri::command]
+pub async fn codex_chat_steer(
+    app: tauri::AppHandle,
+    codex_state: tauri::State<'_, CodexRuntimeState>,
+    app_state: tauri::State<'_, AppState>,
+    session_id: String,
+    content: String,
+) -> Result<bool, String> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    let steered = codex_state
+        .steer_turn(&session_id, trimmed)
+        .await
+        .map_err(|error| error.to_string())?;
+    if steered {
+        {
+            let db = app_state.db.lock().await;
+            let _ = db.append_message(&session_id, "user", &format!("[插话引导] {trimmed}"));
+        }
+        let _ = app.emit(
+            &format!("agent_event_{session_id}"),
+            WorkBuddyEvent::TurnSteered {
+                content: trimmed.to_string(),
+            },
+        );
+    }
+    Ok(steered)
+}
+
+#[tauri::command]
+pub async fn codex_respond_user_input(
+    app: tauri::AppHandle,
+    codex_state: tauri::State<'_, CodexRuntimeState>,
+    request_id: String,
+    answers: Value,
+    cancelled: Option<bool>,
+) -> Result<(), String> {
+    let is_cancelled = cancelled.unwrap_or(false);
+    let handled = codex_state
+        .respond_user_input(&request_id, answers.clone(), is_cancelled)
+        .await
+        .map_err(|error| error.to_string())?;
+    if !handled {
+        // Also support MCP ask_user request/response file channel
+        if let Ok(app_dir) = tauri::Manager::path(&app).app_data_dir() {
+            let dir = app_dir.join("ask_user_requests");
+            let resp_path = dir.join(format!("{request_id}.response.json"));
+            let tmp_path = dir.join(format!("{request_id}.resp.tmp"));
+            let payload = serde_json::json!({
+                "cancelled": is_cancelled,
+                "answers": if is_cancelled { serde_json::json!({}) } else { answers },
+            });
+            let _ = fs::create_dir_all(&dir);
+            if let Ok(bytes) = serde_json::to_vec(&payload) {
+                if fs::write(&tmp_path, bytes).is_ok() {
+                    let _ = fs::rename(&tmp_path, &resp_path);
+                }
+            }
+        }
+    }
+    let _ = app.emit(
+        "ask_user_resolved",
+        serde_json::json!({ "request_id": request_id }),
+    );
+    Ok(())
 }
 
 #[cfg(test)]

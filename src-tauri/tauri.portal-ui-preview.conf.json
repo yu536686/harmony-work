@@ -1,7 +1,7 @@
 {
   "productName": "Harmony Work UI Preview",
   "identifier": "com.harmony.work-ui-preview",
-  "version": "2.0.0-ui.6",
+  "version": "2.0.0-ui.7",
   "build": {
     "beforeBuildCommand": "npm run build"
   },

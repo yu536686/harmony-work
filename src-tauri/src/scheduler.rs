@@ -40,7 +40,7 @@ impl CronScheduler {
             cron_expr.to_string()
         };
         let callback = std::sync::Arc::new(tokio::sync::Mutex::new(callback));
-        let job = Job::new_async(full_cron.as_str(), move |uuid, scheduler| {
+        let job = Job::new_async_tz(full_cron.as_str(), chrono::Local, move |uuid, scheduler| {
             let task_id = task_id.clone();
             let callback = callback.clone();
             Box::pin(async move {

@@ -31,7 +31,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { RootState, chatActions, sessionsActions, skillsActions, ToolStep, StreamingState, PlanTodoItem } from "../../store";
-import { artifactsApi, chatApi, journalApi, sessionsApi, gatewayApi, AgentEventType, ChannelInfo, type ChatMessage, type Session, type SessionArtifact, type JournalChange, type KoiWithStats } from "../../services/tauri";
+import { artifactsApi, chatApi, journalApi, sessionsApi, gatewayApi, AgentEventType, ChannelInfo, type ChatMessage, type Session, type SessionArtifact, type JournalChange } from "../../services/tauri";
 import { openPath, skillsApi, type Skill } from "../../services/tauri";
 import { ideApi } from "../../services/tauri/ide";
 import { buildAttachmentFromBlob, buildAttachmentFromPath, isImageFilename, type PendingAttachmentItem } from "./composerUtils";
@@ -41,6 +41,7 @@ import ReactMarkdown from "react-markdown";
 import { messageImageSrc, safeMessageUrl } from "../../utils/messageImage";
 import remarkGfm from "remark-gfm";
 import InteractiveCard from "./InteractiveCard";
+import AskUserCard, { type AskUserRequestPayload } from "./AskUserCard";
 import ExecutionTimeline from "./ExecutionTimeline";
 import AtelierLaunchpad, { mergeStarterPrompt } from "./AtelierLaunchpad";
 import SiriFluidOrb from "./SiriFluidOrb";
@@ -425,7 +426,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     content: string;
     attachments: PendingAttachmentItem[];
     skills: Skill[];
-    koi: KoiWithStats | null;
+    koi: { id: string; name: string; icon?: string } | null;
   } | null>(null);
   const lastNewChatRequestRef = useRef(newChatRequest);
 
@@ -523,7 +524,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   // Composer: one-shot attachments/skills per send; Koi persona stays until user clears
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachmentItem[]>([]);
   const [selectedSkills, setSelectedSkills] = useState<Skill[]>([]);
-  const [selectedKoi, setSelectedKoi] = useState<KoiWithStats | null>(null);
+  const [selectedKoi, setSelectedKoi] = useState<{ id: string; name: string; icon?: string } | null>(null);
   const [selectedModelOverride, setSelectedModelOverride] = useState<string>("");
   const [composerMenuOpen, setComposerMenuOpen] = useState<null | "workspace" | "koi" | "skill" | "model">(null);
   const reduxSkills = useSelector((state: RootState) => state.skills.skills);
@@ -604,6 +605,32 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     description: string;
     allowForSession: boolean;
   } | null>(null);
+  const [userInputRequest, setUserInputRequest] = useState<AskUserRequestPayload | null>(null);
+  useEffect(() => {
+    let active = true;
+    const un1 = listen<{ request_id: string; questions: AskUserRequestPayload["questions"]; session_id?: string | null }>(
+      "ask_user_request",
+      (event) => {
+        if (!active) return;
+        const targetSid = event.payload.session_id;
+        if (targetSid && activeSessionIdRef.current && targetSid !== activeSessionIdRef.current) return;
+        setUserInputRequest({
+          requestId: event.payload.request_id,
+          questions: Array.isArray(event.payload.questions) ? event.payload.questions : [],
+        });
+        setTimeout(() => scrollToBottom(true), 60);
+      },
+    );
+    const un2 = listen<{ request_id: string }>("ask_user_resolved", (event) => {
+      if (!active) return;
+      setUserInputRequest((cur) => (cur?.requestId === event.payload.request_id ? null : cur));
+    });
+    return () => {
+      active = false;
+      void un1.then((f) => f()).catch(() => {});
+      void un2.then((f) => f()).catch(() => {});
+    };
+  }, []);
 
   // Pending interactive UI cards from chat_ui (per session; cleared on agent done)
   const [interactiveCardsBySession, setInteractiveCardsBySession] = useState<
@@ -1114,7 +1141,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     pendingContent: string;
     pendingAttachments: PendingAttachmentItem[];
     pendingSkills: Skill[];
-    pendingKoi: KoiWithStats | null;
+    pendingKoi: { id: string; name: string; icon?: string } | null;
   } | null>(null);
   const prevRunningRef = useRef(false);
   useEffect(() => {
@@ -1558,6 +1585,23 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
         case "permission_resolved":
           setPermissionRequest((current) => current?.requestId === event.request_id ? null : current);
           break;
+        case "user_input_request":
+          setUserInputRequest({
+            requestId: event.request_id,
+            questions: Array.isArray(event.questions) ? event.questions : [],
+          });
+          if (activeSessionIdRef.current === boundSessionId) {
+            setTimeout(() => scrollToBottom(true), 60);
+          }
+          break;
+        case "user_input_resolved":
+          setUserInputRequest((current) => current?.requestId === event.request_id ? null : current);
+          break;
+        case "turn_steered":
+          if (activeSessionIdRef.current === boundSessionId) {
+            setTimeout(() => scrollToBottom(true), 40);
+          }
+          break;
         case "interactive_ui":
           setInteractiveCardsBySession((all) => ({
             ...all,
@@ -1613,6 +1657,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           });
           break;
         case "done":
+          setUserInputRequest(null);
           // Use boundSessionId (the session this listener was registered for) so that
           // freezeStreaming and getMessages always target the correct session, even if
           // the user switched to a different session while the agent was running.
@@ -2377,7 +2422,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     content: string,
     attachments: PendingAttachmentItem[],
     skills: Skill[],
-    koi: KoiWithStats | null,
+    koi: { id: string; name: string; icon?: string } | null,
     clearPlan: boolean,
     targetSessionId = displaySessionId,
   ) => {
@@ -2492,6 +2537,36 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   );
 
   const handleSend = useCallback(async () => {
+    if (running && displaySessionId && input.trim()) {
+      const steerText = input.trim();
+      setInput("");
+      setSendError(null);
+      dispatch(
+        chatActions.appendMessage({
+          sessionId: displaySessionId,
+          message: {
+            id: `steer-${Date.now()}`,
+            session_id: displaySessionId,
+            role: "user",
+            content: `[插话引导] ${steerText}`,
+            created_at: new Date().toISOString(),
+          },
+        }),
+      );
+      try {
+        const accepted = await chatApi.steer(displaySessionId, steerText);
+        if (accepted) {
+          setTimeout(() => scrollToBottom(true), 30);
+          return;
+        }
+      } catch (error) {
+        setSendError(`插话发送失败：${String(error)}`);
+        return;
+      }
+      // Turn completed right as user steered — smoothly send as next turn
+      await doSend(steerText, [], [], null, false, displaySessionId);
+      return;
+    }
     if (!canSend || running || sharedTurnBusy || creatingFirstSession.current) return;
 
     const content = input.trim() || (activeAnnotationDraft.items.length > 0 ? t("chat.annotationDefaultPrompt") : "");
@@ -3060,6 +3135,21 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                 </div>
               ))}
 
+              {userInputRequest && (
+                <div className="message message-assistant">
+                  <div className="message-role">{t("chat.piscis")}</div>
+                  <div className="message-content">
+                    <AskUserCard
+                      request={userInputRequest}
+                      onSubmit={async (requestId, answers, cancelled) => {
+                        await chatApi.respondUserInput(requestId, answers, cancelled);
+                        setUserInputRequest(null);
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
               <div ref={messagesEndRef} />
             </div>
 
@@ -3231,9 +3321,9 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                 onCompositionEnd={() => { composingInput.current = false; }}
                 onBlur={() => { composingInput.current = false; }}
                 onPaste={handlePaste}
-                placeholder={t("chat.inputPlaceholder")}
+                placeholder={running ? "执行中可直接输入补充或纠偏指令，按 Enter 插话引导…" : t("chat.inputPlaceholder")}
                 rows={3}
-                disabled={running}
+                disabled={false}
               />
               <div className="input-actions">
                 <div className="spatial-composer-left">
@@ -3304,15 +3394,28 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
                     />
                   </div>
                   {running ? (
-                    <button
-                      type="button"
-                      className="btn btn-danger spatial-stop-circle"
-                      onClick={handleCancel}
-                      title={t("common.stop")}
-                      aria-label={t("common.stop")}
-                    >
-                      <Square size={13} fill="currentColor" />
-                    </button>
+                    <div className="chat-composer-running-actions">
+                      {input.trim().length > 0 && (
+                        <PortalButton
+                          metal
+                          className="btn btn-primary chat-send-button spatial-send-circle"
+                          onClick={handleSend}
+                          title="插话引导（不中断当前任务）"
+                          aria-label="插话引导"
+                        >
+                          <ArrowUp size={17} strokeWidth={2.3} />
+                        </PortalButton>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-danger spatial-stop-circle"
+                        onClick={handleCancel}
+                        title={t("common.stop")}
+                        aria-label={t("common.stop")}
+                      >
+                        <Square size={13} fill="currentColor" />
+                      </button>
+                    </div>
                   ) : (
                     <>
                       {sharedTurnLabel && <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>{sharedTurnLabel}</span>}

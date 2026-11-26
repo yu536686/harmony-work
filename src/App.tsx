@@ -23,7 +23,6 @@ import { classifyMainChatSession } from "./utils/session";
 import type { TaskCenterTarget, SessionActivity } from "./tasks/taskCenter";
 import type { CommandPaletteTarget } from "./services/tauri/globalSearch";
 import { applyFontScale, getFontScale } from "./utils/fontScale";
-import { PRODUCT_BRAND } from "./branding";
 import i18n, { setLanguage } from "./i18n";
 import {
   normalizeWorkspaceRoute,
@@ -56,8 +55,6 @@ import "./components/PortalEffects/portalEffects.css";
 import "./themes/spatialStudio.css";
 
 const Memory = lazy(() => import("./components/Memory"));
-const SchoolPage = lazy(() => import("./components/School"));
-const Pond = lazy(() => import("./components/Pond"));
 const Skills = lazy(() => import("./components/Skills"));
 const Marketing = lazy(() => import("./components/Marketing"));
 const WatchLibrary = lazy(() => import("./components/WatchLibrary"));
@@ -75,7 +72,6 @@ const Bootstrap = lazy(() => import("./components/Bootstrap"));
 const Account = lazy(() => import("./components/Account"));
 const OverlayApp = lazy(() => import("./components/Overlay"));
 type Tab = WorkspaceNavigationTab;
-type SchoolSubTab = "fish" | "koi";
 
 // Detect if we are running in the overlay window
 const IS_OVERLAY = new URLSearchParams(window.location.search).get("overlay") === "1";
@@ -128,7 +124,6 @@ function WindowTitlebar({
     >
       <div className="spatial-titlebar-left" data-tauri-drag-region>
         <div className="spatial-titlebar-brand" data-tauri-drag-region>
-          <img src={PRODUCT_BRAND.iconPath} className="spatial-titlebar-logo" alt="" aria-hidden="true" />
           <BrandWordmark className="spatial-titlebar-wordmark" />
           <UpdateBadge />
         </div>
@@ -254,6 +249,7 @@ function AppContent() {
   const [mobileBridgeOpen, setMobileBridgeOpen] = useState(false);
   const [mobileBridgeRevision, setMobileBridgeRevision] = useState(0);
   const [mobilePeerState, setMobilePeerState] = useState<"connecting" | "direct" | "fallback">("fallback");
+  const [mobileBoundCount, setMobileBoundCount] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("workbuddy.sidebarCollapsed") === "true");
 
   useLayoutEffect(() => {
@@ -306,11 +302,18 @@ function AppContent() {
   }, [marketingUser?.id, mobileBridgeOpen, dispatch]);
 
   useEffect(() => {
-    if (!HAS_MOBILE_BRIDGE || !marketingUser) return;
+    if (!HAS_MOBILE_BRIDGE || !marketingUser) {
+      setMobileBoundCount(0);
+      setMobilePeerState("fallback");
+      return;
+    }
     setMobilePeerState("fallback");
     const desktopId = localStorage.getItem(mobileBridgeStorageKey(marketingUser.id));
     const deviceToken = localStorage.getItem(mobileBridgeTokenKey(marketingUser.id));
-    if (!desktopId || !deviceToken || typeof RTCPeerConnection === "undefined") return;
+    if (!desktopId || !deviceToken) {
+      setMobileBoundCount(0);
+      return;
+    }
     let stopped = false;
     const peers = new Map<string, BridgePeer>();
     const senders = new Map<string, DirectFileSender>();
@@ -320,7 +323,10 @@ function AppContent() {
       .then(async result => {
         if (stopped || !result) return;
         const { devices } = result;
-        await Promise.all(devices.filter(item => item.desktopDeviceId === desktopId).map(async link => {
+        const boundLinks = devices.filter(item => item.desktopDeviceId === desktopId);
+        setMobileBoundCount(boundLinks.length);
+        if (typeof RTCPeerConnection === "undefined") return;
+        await Promise.all(boundLinks.map(async link => {
           if (stopped) return;
           let sender: DirectFileSender;
           const peer = new BridgePeer({
@@ -408,7 +414,6 @@ function AppContent() {
   const userMenuRef = useRef<HTMLDivElement>(null);
   const userMenuPresence = useAnimatedPresence(userMenuOpen, 180);
   const nativeUserMenu = useMacNativeMenu(userMenuRef, userMenuOpen, () => setUserMenuOpen(false));
-  const [schoolSubTab, setSchoolSubTab] = useState<SchoolSubTab>("fish");
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   /** Tabs that have been opened at least once — stay mounted to preserve state. */
   const [mountedTabs, setMountedTabs] = useState<Set<Tab>>(() => new Set(["chat"]));
@@ -684,7 +689,7 @@ function AppContent() {
     );
   }
 
-  const navigateTab = (requestedRoute: string, opts?: { schoolSubTab?: SchoolSubTab }) => {
+  const navigateTab = (requestedRoute: string) => {
     if (marketingUser && marketingUser.accountType !== "marketing" &&
       ["marketing-assets", "watch-library", "marketing-dashboard", "harmony-cut"].includes(requestedRoute)) {
       setActiveTab("account");
@@ -697,8 +702,6 @@ function AppContent() {
     }
     const { route, settingsSection: nextSettingsSection } = normalizeWorkspaceRoute(requestedRoute);
     setSettingsSection(nextSettingsSection);
-    if (route === "members") setSchoolSubTab(opts?.schoolSubTab ?? "fish");
-    if (route === "experts") setSchoolSubTab("koi");
     setActiveTab(route);
   };
 
@@ -868,6 +871,10 @@ function AppContent() {
     }
   };
   const runningSessionsCount = Object.values(runningSessions).filter(Boolean).length;
+  const mobileConnected = Boolean(marketingUser) && mobileBoundCount > 0;
+  const mobileTooltip = mobileConnected
+    ? `连接手机 · 已连接（${mobilePeerState === "direct" ? "P2P 直连" : "云端通道"}）`
+    : "连接手机 · 未连接";
   const toggleColorMode = (origin?: Pick<MouseEvent, "clientX" | "clientY">) => {
     if (IS_WINDOWS) playThemeHalo(origin);
     setFollowsSystemColorMode(false);
@@ -887,7 +894,6 @@ function AppContent() {
       <aside className="sidebar">
         <div className="sidebar-header">
           <div className="sidebar-brand">
-            <img src={PRODUCT_BRAND.iconPath} className="logo" alt="" aria-hidden="true" />
             <BrandWordmark className="app-name" />
             <UpdateBadge />
           </div>
@@ -932,14 +938,28 @@ function AppContent() {
               )}
             </div>
           )}
-          {IS_WINDOWS && <button className="nav-item portal-lit mobile-bridge-nav" title={`连接手机 · ${mobilePeerState === "direct" ? "P2P 直连" : "服务器保障"}`} onClick={() => setMobileBridgeOpen(true)}><span className="nav-icon"><Smartphone size={17} strokeWidth={1.8} /></span><span className="nav-label">连接手机</span></button>}
-          <button className="user-card portal-lit spatial-user-card" onClick={() => setUserMenuOpen((value) => !value)}>
-            <span className="user-avatar">{userInitial}</span>
-            <span className="user-card-text">
-              <strong>{marketingUser?.name || "登录账号"}</strong>
-              <small>{marketingUser ? marketingUser.userRole : "解锁工作台"}</small>
-            </span>
-          </button>
+          <div className="user-footer-row">
+            <button className="user-card portal-lit spatial-user-card" onClick={() => setUserMenuOpen((value) => !value)}>
+              <span className="user-avatar">{userInitial}</span>
+              <span className="user-card-text">
+                <strong>{marketingUser?.name || "登录账号"}</strong>
+                <small>{marketingUser ? marketingUser.userRole : "解锁工作台"}</small>
+              </span>
+            </button>
+            {IS_WINDOWS && (
+              <button
+                type="button"
+                className={`mobile-bridge-icon-btn portal-lit ${mobileConnected ? "is-connected" : "is-disconnected"}`}
+                data-connected={mobileConnected ? "true" : "false"}
+                title={mobileTooltip}
+                aria-label={mobileTooltip}
+                onClick={() => setMobileBridgeOpen(true)}
+              >
+                <Smartphone size={16} strokeWidth={1.9} />
+                <span className="mobile-bridge-status-dot" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
       </aside>
       {mobileBridgeOpen && marketingUser && <MobileBridgeWizard accountId={marketingUser.id} onClose={() => setMobileBridgeOpen(false)} onBound={() => { setMobileBridgeOpen(false); }} onLinksChanged={() => setMobileBridgeRevision(value => value + 1)} />}
@@ -955,7 +975,6 @@ function AppContent() {
                 onFocusChat={() => setActiveTab("chat")}
                 onNavigateTab={(tab, opts) => {
                   if (tab === "skills") navigateTab("skills");
-                  if (tab === "school") navigateTab("school", { schoolSubTab: opts?.schoolSubTab ?? "koi" });
                   if (tab === "harmony-cut") openHarmonyCut({ projectId: opts?.projectId, sessionId: opts?.sessionId });
                 }}
               />
@@ -1013,24 +1032,6 @@ function AppContent() {
           )}
           {mountedTabs.has("memory") && (
             <div className="tab-panel" hidden={activeTab !== "memory"}>{highLevelUnlocked ? <Memory /> : requireLoginPanel(t("nav.memory"))}</div>
-          )}
-          {mountedTabs.has("team") && (
-            <div className="tab-panel" hidden={activeTab !== "team"}>
-              {highLevelUnlocked ? <Pond
-                visible={activeTab === "team"}
-                onNavigateToSchoolKoi={() => navigateTab("experts")}
-              /> : requireLoginPanel(t("nav.market"))}
-            </div>
-          )}
-          {mountedTabs.has("members") && (
-            <div className="tab-panel" hidden={activeTab !== "members"}>
-              {highLevelUnlocked ? <SchoolPage initialSubTab={schoolSubTab} /> : requireLoginPanel(t("nav.market"))}
-            </div>
-          )}
-          {mountedTabs.has("experts") && (
-            <div className="tab-panel" hidden={activeTab !== "experts"}>
-              {highLevelUnlocked ? <SchoolPage initialSubTab="koi" /> : requireLoginPanel(t("nav.market"))}
-            </div>
           )}
           {mountedTabs.has("skills") && (
             <div className="tab-panel" hidden={activeTab !== "skills"}>

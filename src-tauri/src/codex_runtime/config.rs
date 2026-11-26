@@ -287,7 +287,7 @@ impl WorkBuddyMcpProfile {
                     .join(if cfg!(windows) { ";" } else { ":" })
             });
         format!(
-            "[mcp_servers.workbuddy]\ncommand = {}\nstartup_timeout_sec = 15\ntool_timeout_sec = 180\nenv_vars = [\"WORKBUDDY_MOBILE_TASK_CAPABILITY\"]\nenv = {{ WORKBUDDY_APP_DATA_DIR = {}, WORKBUDDY_DATABASE_PATH = {}, WORKBUDDY_SKILLS_DIRS = {}, WORKBUDDY_MARKETING_URL = {}, WORKBUDDY_MARKETING_SESSION_DIR = {} }}\n",
+            "[mcp_servers.workbuddy]\ncommand = {}\nstartup_timeout_sec = 15\ntool_timeout_sec = 600\nenv_vars = [\"WORKBUDDY_MOBILE_TASK_CAPABILITY\"]\nenv = {{ WORKBUDDY_APP_DATA_DIR = {}, WORKBUDDY_DATABASE_PATH = {}, WORKBUDDY_SKILLS_DIRS = {}, WORKBUDDY_MARKETING_URL = {}, WORKBUDDY_MARKETING_SESSION_DIR = {} }}\n",
             toml_string(&self.executable.display().to_string()),
             toml_string(&self.app_data_dir.display().to_string()),
             toml_string(&database_path.display().to_string()),
