@@ -4,7 +4,7 @@
  * 全部为纯函数，不读取全局状态。后端事件适配层已经做过一次脱敏，
  * 这里再做一次前端兜底，确保历史回放或外部事件不会泄漏密钥。
  */
-import type { ExecutionStep } from "./types";
+import type { ExecutionPlanItem, ExecutionStep } from "./types";
 
 export const MAX_RESULT_PREVIEW_CHARS = 4000;
 export const MAX_STEP_SUMMARY_CHARS = 96;
@@ -27,6 +27,14 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   artifact_render: "生成成果",
   plan_todo: "更新计划",
   update_plan: "更新任务规划",
+  update_task_plan: "更新任务规划",
+  browser_navigate: "打开网页",
+  browser_take_screenshot: "截取页面视图",
+  browser_click: "点击页面元素",
+  browser_resize: "调整页面视口",
+  browser_run_code_unsafe: "执行页面交互",
+  view_image: "查看图片内容",
+  apply_patch: "编辑文件",
   memory_search: "检索长期记忆",
   memory_append: "记录长期记忆",
   memory_update: "更新长期记忆",
@@ -324,4 +332,78 @@ export function formatHumanStep(step: ExecutionStep): HumanStepPresentation {
   }
 
   return { action, headline, detail };
+}
+
+const STAGE_BUCKET_MAP: Record<string, string> = {
+  查看目录文件: "探索与梳理工作区文件",
+  检索文件内容: "探索与梳理工作区文件",
+  整理工作区文件: "探索与梳理工作区文件",
+  检查运行环境: "检查与准备运行环境",
+  安装依赖组件: "检查与准备运行环境",
+  解压归档文件: "解压并提取素材文件",
+  读取表格数据: "解析与汇总文档数据",
+  "解析 PDF 文档": "解析与汇总文档数据",
+  "读取 Word 文档": "解析与汇总文档数据",
+  读取演示文稿: "解析与汇总文档数据",
+  读取文件: "解析与汇总文档数据",
+  联网检索信息: "联网检索与查证资料",
+  获取网络数据: "联网检索与查证资料",
+  读取网页内容: "联网检索与查证资料",
+  操作浏览器: "浏览页面核验细节",
+  打开网页: "浏览页面核验细节",
+  截取页面视图: "浏览页面核验细节",
+  点击页面元素: "浏览页面核验细节",
+  调整页面视口: "浏览页面核验细节",
+  执行页面交互: "浏览页面核验细节",
+  查看图片内容: "查看并核对视觉素材",
+  检索长期记忆: "同步与检索长期记忆",
+  更新长期记忆: "同步与检索长期记忆",
+  运行脚本分析: "运行脚本与分析数据",
+  运行构建与校验: "运行构建与结果校验",
+  生成交付文件: "生成并保存交付成果",
+  生成文档: "生成并保存交付成果",
+  生成表格: "生成并保存交付成果",
+  生成演示文稿: "生成并保存交付成果",
+  生成办公文档: "生成并保存交付成果",
+  写入文件: "编辑与保存文件",
+  编辑文件: "编辑与保存文件",
+};
+
+/**
+ * 当模型未主动调用 update_task_plan 且工具执行步数达到 3 步及以上时，
+ * 按工具意图自动归并为简洁中文阶段清单，保证复杂任务同样呈现清晰的阶段规划卡片。
+ */
+export function deriveFallbackPlan(
+  steps: ExecutionStep[],
+  turnTerminal: boolean,
+): ExecutionPlanItem[] {
+  if (steps.length < 3) return [];
+
+  const buckets: Array<{ label: string; active: boolean; count: number }> = [];
+  for (const step of steps) {
+    const human = formatHumanStep(step);
+    const label = STAGE_BUCKET_MAP[human.action] ?? human.action;
+    const isActive = step.state === "running" || step.state === "awaiting_approval";
+    const existing = buckets.find((b) => b.label === label);
+    if (existing) {
+      existing.count += 1;
+      if (isActive) existing.active = true;
+    } else {
+      buckets.push({ label, active: isActive, count: 1 });
+    }
+  }
+
+  const anyActive = buckets.some((b) => b.active);
+  return buckets.map((bucket, idx) => {
+    const isLast = idx === buckets.length - 1;
+    const status: ExecutionPlanItem["status"] =
+      bucket.active || (!turnTerminal && !anyActive && isLast)
+        ? "in_progress"
+        : "completed";
+    return {
+      id: `auto-stage-${idx + 1}`,
+      content: bucket.label,
+      status,
+    };
+  });
 }

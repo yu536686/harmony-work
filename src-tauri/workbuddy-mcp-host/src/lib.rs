@@ -223,6 +223,29 @@ fn tool_definitions(context: &HostContext) -> Vec<Value> {
     // Codex can cache this catalog before a mobile task injects its capability.
     // Keep discovery stable; call_tool still gates execution to the active task.
     tools.push(ask_user::tool_definition());
+    tools.push(json!({
+        "name": "update_task_plan",
+        "description": "Publish or update the Chinese multi-step task plan checklist shown in the Harmony Work UI. Call this before starting complex tasks (3+ tool steps) with 3-6 concise Chinese stages, and update stage statuses as you progress.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "content": { "type": "string", "description": "Concise Chinese stage description (8-22 chars)" },
+                            "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] }
+                        },
+                        "required": ["content", "status"]
+                    }
+                }
+            },
+            "required": ["steps"]
+        }
+    }));
     tools.push(mobile_share::tool_definition());
     tools
 }
@@ -329,6 +352,17 @@ async fn call_tool(context: &HostContext, params: &Value) -> Result<Value> {
         #[cfg(any(windows, test))]
         web_search::TOOL_NAME => web_search::call(context, arguments).await,
         ask_user::TOOL_NAME => ask_user::call(context, arguments).await,
+        "update_task_plan" => {
+            let steps = arguments
+                .get("steps")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("update_task_plan requires a non-empty 'steps' array"))?;
+            if steps.is_empty() {
+                return Err(anyhow!("update_task_plan requires at least 1 step"));
+            }
+            let summary = format!("已更新任务规划（共 {} 个阶段）。", steps.len());
+            Ok(json!({ "content": [{ "type": "text", "text": summary }] }))
+        }
         "share_file" => mobile_share::call(context, arguments).await,
         _ => Err(anyhow!("Unknown WorkBuddy tool: {name}")),
     }

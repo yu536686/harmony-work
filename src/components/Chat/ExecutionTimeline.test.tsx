@@ -172,7 +172,26 @@ describe("ExecutionTimeline", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("简单对话已完成且无工具步骤或计划时不残留执行中转圈条", () => {
+  it("模型未调用规划工具但步骤达到 3 步以上时，自动归纳中文阶段卡片", () => {
+    render(
+      <ExecutionTimeline
+        model={model({
+          plan: [],
+          steps: [
+            { id: "s1", kind: "tool", name: "harmony_web_search", state: "completed", summary: "OMEGA 星座", input: { query: "OMEGA 星座" }, expanded: false },
+            { id: "s2", kind: "tool", name: "browser_navigate", state: "completed", summary: "https://example.com", input: { url: "https://example.com" }, expanded: false },
+            { id: "s3", kind: "tool", name: "shell", state: "running", summary: "", input: { command: "python -c \"wb.save('out.xlsx')\"" }, expanded: false },
+          ],
+        })}
+        onToggleStep={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("联网检索与查证资料")).toBeVisible();
+    expect(screen.getByText("浏览页面核验细节")).toBeVisible();
+    expect(screen.getByText("生成并保存交付成果")).toBeVisible();
+  });
+
+    it("简单对话已完成且无工具步骤或计划时不残留执行中转圈条", () => {
     const { container } = render(
       <ExecutionTimeline
         model={model({ state: "completed", plan: [], steps: [], reasoning: [] })}

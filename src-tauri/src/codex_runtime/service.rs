@@ -3237,7 +3237,7 @@ pub async fn codex_chat_send(
         "\n交互确认规范：仅当需求存在重大分歧、有多种差异明显的方案需要用户拍板，或缺少无法自行推断的关键信息时，调用 WorkBuddy MCP 的 ask_user 工具向用户弹出选项/补充卡片；常规明确任务请直接完成，不要无故打断。",
     );
     developer_instructions.push_str(
-        "\n任务规划规范：对于需要 3 个及以上工具步骤的复杂任务，先使用 update_plan 输出 3-6 条简洁明了的中文阶段计划（每条 8-20 字，说明该阶段目标），并在推进时及时更新各阶段状态（in_progress / completed）；简单单步问答或单次查询无需输出计划。",
+        "\n任务规划规范：对于需要 3 个及以上工具步骤的复杂任务，先调用 WorkBuddy MCP 的 update_task_plan 工具输出 3-6 条简洁明了的中文阶段计划（每条 8-20 字，说明该阶段目标），并在推进各阶段时再次调用 update_task_plan 更新状态（in_progress / completed）；简单单步问答或单次查询无需调用。",
     );
     let _ = persona_koi_id;
     let _ = clear_plan;

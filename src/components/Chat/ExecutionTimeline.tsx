@@ -12,7 +12,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { isTurnTerminal } from "./execution/reducer";
-import { formatHumanStep } from "./execution/presentation";
+import { deriveFallbackPlan, formatHumanStep } from "./execution/presentation";
 import type {
   ExecutionPlanItem,
   ExecutionStep,
@@ -175,7 +175,8 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
     .filter((text) => text.trim())
     .join("\n");
   const reasoningStreaming = model.reasoning.some((segment) => segment.streaming);
-  const hasPlan = model.plan.length > 0;
+  const effectivePlan = model.plan.length > 0 ? model.plan : deriveFallbackPlan(model.steps, terminal);
+  const hasPlan = effectivePlan.length > 0;
   const hasContent =
     model.state !== "idle" ||
     Boolean(reasoningText) ||
@@ -200,10 +201,10 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
     model.steps.find((step) => step.state === "awaiting_approval") ??
     model.steps.find((step) => step.state === "running") ??
     model.steps[model.steps.length - 1];
-  const activePlan = model.plan.find((item) => item.status === "in_progress");
+  const activePlan = effectivePlan.find((item) => item.status === "in_progress");
   const completedStepsCount = model.steps.filter((step) => step.state === "completed").length;
   const failedStepsCount = model.steps.filter((step) => step.state === "failed").length;
-  const completedPlanCount = model.plan.filter((item) => item.status === "completed").length;
+  const completedPlanCount = effectivePlan.filter((item) => item.status === "completed").length;
 
   const activeHuman = activeStep ? formatHumanStep(activeStep) : null;
 
@@ -255,7 +256,7 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
     model.steps.length > 0
       ? t("chat.executionCompletedCount", { count: model.steps.length })
       : hasPlan
-        ? `已完成 ${completedPlanCount}/${model.plan.length} 项任务规划`
+        ? `已完成 ${completedPlanCount}/${effectivePlan.length} 项任务规划`
         : t("chat.executionCompleted");
 
   return (
@@ -266,7 +267,7 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
       {showInlinePlanCard && (
         <div className="execution-plan-card">
           <ol className="execution-plan-card-list" aria-label={t("chat.executionPlan")}>
-            {model.plan.map((item) => {
+            {effectivePlan.map((item) => {
               const state = planState(item.status);
               return (
                 <li key={item.id} className={`execution-plan-card-item is-${state}`}>
@@ -380,7 +381,7 @@ export default function ExecutionTimeline({ model, onToggleStep }: ExecutionTime
 
             {hasPlan && completed && (
               <ol className="execution-plan" aria-label={t("chat.executionPlan")}>
-                {model.plan.map((item) => {
+                {effectivePlan.map((item) => {
                   const state = planState(item.status);
                   return (
                     <li key={item.id} className={`execution-plan-item is-${state}`}>
