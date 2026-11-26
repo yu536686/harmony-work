@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "harmony-work"
-version = "2.1.0-rc1"
+version = "2.1.0"
 dependencies = [
  "aes",
  "anyhow",

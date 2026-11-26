@@ -205,7 +205,7 @@ test("Windows release metadata and full installer stay aligned without widening 
     ]);
 
   assert.equal(packageJson.name, "harmony-work");
-  assert.equal(packageJson.version, "2.1.0-rc1");
+  assert.equal(packageJson.version, "2.1.0");
   assert.equal(packageLock.version, packageJson.version);
   assert.equal(packageLock.packages[""].version, packageJson.version);
   assert.equal(tauriConfig.productName, "Harmony Work");
@@ -219,7 +219,7 @@ test("Windows release metadata and full installer stay aligned without widening 
   assert.equal(project.match(/<Version>([^<]+)<\/Version>/)?.[1], packageJson.version);
   assert.equal(cargoLock.match(/\[\[package\]\]\s*name = "harmony-work"\s*version = "([^"]+)"/)?.[1], packageJson.version);
   assert.equal(uninstaller.match(/<Version>([^<]+)<\/Version>/)?.[1], packageJson.version);
-  assert.match(lightScript, /Expected a supported Harmony Work 1\.1 release/);
+  assert.match(lightScript, /Expected a supported Harmony Work 1\.1 or 2\.1 release/);
   assert.match(engine, /private const string ProductName = "Harmony Work"/);
   assert.match(engine, /private const string ApplicationExecutable = "harmony-work\.exe"/);
   assert.match(stageScript, /app\\harmony-work-setup\.exe/);

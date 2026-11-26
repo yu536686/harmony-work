@@ -6,7 +6,7 @@
 
 **让 AI 不只回答问题，还能在项目、文档、创作、工具与 IM 会话中完成工作。**
 
-[![Version](https://img.shields.io/badge/source-1.1.4-7654E8?style=flat-square)](https://www.harmonywork.com.cn/)
+[![Version](https://img.shields.io/badge/source-2.1.0-7654E8?style=flat-square)](https://www.harmonywork.com.cn/)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](#windows-安装)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20Preview-000000?style=flat-square&logo=apple&logoColor=white)](#macos-预览版)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
@@ -25,7 +25,7 @@
 
 Harmony Work 是一款桌面 AI Agent 工作台，提供 Windows 稳定版和 Apple Silicon Mac 预览版。它将对话、项目、任务、文件、长期记忆、技能、创作工具、办公文档和即时通讯整合到同一套工作流中，让模型能够理解目标、调用工具、请求批准、持续执行并交付可下载的成果。
 
-主会话由 **Codex app-server** 驱动，无人值守任务通过 **Codex exec** 执行；Harvis、Office、技能、记忆、IM、StaffDeck 等业务能力由独立的 **WorkBuddy MCP Host** 提供。界面继续负责项目与会话管理、Todo、活动记录、权限审批和成果展示。
+主会话由 **Codex app-server** 驱动，无人值守任务通过 **Codex exec** 执行；Harvis、Office、技能、记忆、IM、交互确认与任务规划等业务能力由独立的 **WorkBuddy MCP Host** 提供。界面继续负责项目与会话管理、Todo、活动记录、权限审批和成果展示。
 
 产品名为 **Harmony Work**，对话中的助手仍称为 **小亨**。首次使用时，请先设置模型、工作区和文件访问权限；授权范围会影响 Agent 能访问的本机资源。
 
@@ -36,15 +36,15 @@ Harmony Work 是一款桌面 AI Agent 工作台，提供 Windows 稳定版和 Ap
 | **Agent 对话工作台** | 支持流式回复、附件、模型切换、Todo、工具活动、权限审批、成果卡片和任务中断。 |
 | **项目与会话** | 按项目目录组织会话，保存上下文、工作区、文件引用和 Codex Thread 映射。 |
 | **手机与桌面协作** | 同一账号扫码配对手机与桌面客户端，同步手机会话并承接远程任务。Mac 1.1.2 内部版使用 AppKit 配对窗口。 |
-| **StaffDeck 多 Agent 协作** | 创建不同职责的人员，分派任务，在看板中跟踪执行状态和交付结果。 |
+| **任务规划与交互确认** | 复杂多步骤任务自动呈现中文阶段规划卡片（支持 `update_task_plan` MCP 工具及 ≥3 步自动归类）；支持执行中插话引导与 `ask_user` 方案确认卡片。 |
 | **Harvis AI 创作** | 提供图片与音乐创作页面，支持参考图、提示词助手、任务进度、结果预览与下载。 |
 | **Office 成果生成** | 通过 Artifact Runtime 创建并验证 Word、PowerPoint 和 Excel 文件，生成后直接进入成果区。 |
 | **技能与 MCP** | 浏览多个技能市场渠道，查看已安装版本、下载与安装进度，并可更新、打开目录或卸载技能。 |
-| **长期记忆** | 记忆页面、定期整理和 Agent 工具共用本地记忆记录；支持关键词检索及可选的 Harmony 向量检索，向量服务不可用时回退到关键词检索。 |
+| **长期记忆** | 记忆页面集成于设置，支持私密与企微群聊共享分层、语义向量检索与对话后自动整理（Dream），并可手动增删改查与一键补建向量索引。 |
 | **素材库与数据看板** | 登录后浏览、筛选和预览素材，将文件暂存到会话，或基于看板数据新建分析任务。 |
 | **腕表如诗内容看板** | 获授权的营销用户可查看拍摄素材、检索型号与共享档案；支持流式视频、毛玻璃档案弹层、阶段进度和统一断点上传任务。 |
 | **个人设置云同步** | 登录后可按类别选择加密备份或恢复设置与记忆记录；记忆按逻辑记录同步，不上传本地数据库和向量索引。本机路径和 IM 凭据不迁移。 |
-| **IM 渠道** | 支持企业微信智能机器人长连接和个人微信 iLink，将消息转为可持续执行的 Agent 会话。 |
+| **IM 渠道** | 支持企业微信智能机器人长连接（含群聊工作分身并发响应与工作记忆隔离）和个人微信 iLink，每渠道独立会话并支持 `/new` 重置上下文。 |
 | **自动化与桌面工具** | 支持定时任务、文件操作、Shell、浏览器控制和 Windows UI 自动化。 |
 
 ## 运行架构
@@ -57,7 +57,7 @@ flowchart LR
     EXEC[Codex exec]
     MCP[WorkBuddy MCP Host]
     TOOLS[Harvis / Office / Skills / Memory]
-    BIZ[IM / StaffDeck / Marketing / Automation]
+    BIZ[IM / AskUser / Marketing / Automation]
 
     UI -->|Tauri IPC| HOST
     HOST -->|交互式会话| APP
@@ -87,16 +87,16 @@ flowchart LR
 
 正式发布的全量包使用 WPF 安装界面，内置 Tauri 应用、离线 WebView2、Node.js、Python 嵌入式运行时、PortableGit、WeCom CLI、浏览器与桌面自动化组件，以及 Harmony Cut 的 Python 依赖。私有运行时不会覆盖系统环境；Python 无须通过系统 MSI 安装。企业微信授权、账号登录和模型 API Key 仍需由用户自行配置。
 
-当前源码版本为 `1.1.4`，Windows 提供正式全量离线包和轻量更新包；macOS 下载保持独立发布。构建产物与独立深度卸载器不纳入 Git 仓库。
+当前源码版本为 `2.1.0`，Windows 提供正式全量离线包和轻量更新包（兼容 `2.0.0` 运行时基线）；macOS 下载保持独立发布。构建产物与独立深度卸载器不纳入 Git 仓库。
 
-本版在此前任务中心、文件审阅、用量预算和全局搜索的基础上，增加腕表如诗内容看板、统一续传队列和档案交互优化。发布范围、校验值与验证边界见 [1.1.4 发布记录](docs/releases/windows-1.1.4.md)。
+本版全面升级 Spatial Studio 视觉体验，新增中文多步骤任务规划卡片、执行中插话引导合并展示与 `ask_user` 方案确认卡片，重构新一代长期记忆与语义向量整理机制，升级企业微信群聊分身与每渠道独立会话 `/new`，并下线旧版团队/锦鲤协作系统。发布范围与校验值见 [2.1.0 发布记录](docs/releases/windows-2.1.0.md)。
 
 ### 1. 下载安装包
 
 从 [Harmony Work 官网](https://www.harmonywork.com.cn/workbuddy#download) 下载 Windows x64 安装包。官网入口会跳转至腾讯云 CDN，当前文件为：
 
-- [1.1.4 全量离线安装包](https://download.harmonywatch.cn/releases/Harmony-Work-1.1.4-x64-setup.exe)：首次安装或运行环境不完整时使用。
-- [1.1.4 轻量更新包](https://download.harmonywatch.cn/releases/Harmony-Work-1.1.4-x64-light.exe)：需要已有兼容的 Windows 完整安装，复用已安装的运行环境。
+- [2.1.0 全量离线安装包](https://download.harmonywatch.cn/releases/Harmony-Work-2.1.0-x64-setup.exe)：首次安装或运行环境不完整时使用。
+- [2.1.0 轻量更新包](https://download.harmonywatch.cn/releases/Harmony-Work-2.1.0-x64-light.exe)：需要已有兼容的 Windows 完整安装，复用已安装的运行环境。
 
 需要核对文件完整性时，在安装包所在目录运行：
 
