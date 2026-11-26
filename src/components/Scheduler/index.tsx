@@ -8,9 +8,15 @@ import ConfirmDialog from "../ConfirmDialog";
 
 export interface SchedulerProps {
   focusedTaskId?: string | null;
+  embedded?: boolean;
+  hidePageHeader?: boolean;
 }
 
-export default function Scheduler({ focusedTaskId = null }: SchedulerProps = {}) {
+export default function Scheduler({
+  focusedTaskId = null,
+  embedded = false,
+  hidePageHeader = false,
+}: SchedulerProps = {}) {
   const { t } = useTranslation();
   const dispatch = useDispatch();
   const store = useStore<RootState>();
@@ -140,17 +146,26 @@ export default function Scheduler({ focusedTaskId = null }: SchedulerProps = {})
   }, [JSON.stringify(tasks.map((task) => task.id).sort()), patchTask]);
 
   return (
-    <div className="page">
-      <div className="page-header">
-        <h1 className="page-title">⏰ {t("scheduler.title")}</h1>
-        <div className="page-header-actions">
+    <div className={embedded ? "scheduler-embedded" : "page"}>
+      {!hidePageHeader ? (
+        <div className="page-header">
+          <h1 className="page-title">⏰ {t("scheduler.title")}</h1>
+          <div className="page-header-actions">
+            <button type="button" className="btn-header btn-header-primary" onClick={() => setShowForm(!showForm)}>
+              + {t("scheduler.newTask")}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="scheduler-embedded-bar">
+          <span className="scheduler-embedded-summary">{t("scheduler.title")} · {tasks.length} 项</span>
           <button type="button" className="btn-header btn-header-primary" onClick={() => setShowForm(!showForm)}>
             + {t("scheduler.newTask")}
           </button>
         </div>
-      </div>
+      )}
 
-      <div className="page-body">
+      <div className={embedded ? "scheduler-embedded-body" : "page-body"}>
         {(loadError || (!showForm && error)) && <div role="alert" style={{ marginBottom: 12, color: "var(--error)", overflowWrap: "anywhere" }}>{loadError || error}</div>}
         {loaded && focusedTaskId && !focusedTask && <div role="status" style={{ marginBottom: 12, color: "var(--text-secondary)" }}>目标定时任务不存在或已删除</div>}
         {showForm && (

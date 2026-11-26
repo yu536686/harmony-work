@@ -5,10 +5,44 @@
 //! Mica attributes are unsupported), calls fail gracefully without affecting
 //! window creation or rendering.
 
+#[cfg(any(target_os = "windows", test))]
+fn is_allowed_main_navigation(raw_url: &str, dev_url: Option<&tauri::Url>) -> bool {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("about:blank") {
+        return true;
+    }
+    let Ok(url) = tauri::Url::parse(trimmed) else {
+        return false;
+    };
+    let path = url.path();
+    let is_entry_path = path.is_empty() || path == "/" || path == "/index.html";
+    if !is_entry_path {
+        return false;
+    }
+    if matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some_and(|h| h.eq_ignore_ascii_case("tauri.localhost"))
+    {
+        return true;
+    }
+    if url.scheme() == "tauri"
+        && url.host_str().is_some_and(|h| h.eq_ignore_ascii_case("localhost"))
+    {
+        return true;
+    }
+    if let Some(dev) = dev_url {
+        if url.origin() == dev.origin() {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(target_os = "windows")]
 mod imp {
+    use super::is_allowed_main_navigation;
     use std::ffi::c_void;
-    use tauri::{AppHandle, Window};
+    use tauri::{AppHandle, Manager, Window};
+    use webview2_com::{take_pwstr, NavigationStartingEventHandler};
 
     #[repr(C)]
     struct Margins {
@@ -83,9 +117,42 @@ mod imp {
         }
     }
 
+    fn harden_main_webview(window: &Window) {
+        let app = window.app_handle();
+        let dev_url = app.config().build.dev_url.clone();
+        let Some(webview) = app.get_webview("main") else {
+            return;
+        };
+        let _ = webview.with_webview(move |platform| unsafe {
+            let Ok(core) = platform.controller().CoreWebView2() else {
+                return;
+            };
+            let _ = core.add_NavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        let mut raw_uri = Default::default();
+                        if args.Uri(&mut raw_uri).is_ok() {
+                            let uri = take_pwstr(raw_uri);
+                            if !is_allowed_main_navigation(&uri, dev_url.as_ref()) {
+                                tracing::warn!(
+                                    "Blocked unexpected main webview top-level navigation: {}",
+                                    uri
+                                );
+                                let _ = args.SetCancel(true);
+                            }
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut Default::default(),
+            );
+        });
+    }
+
     pub fn install(window: &Window) -> Result<(), String> {
         let hwnd = window.hwnd().map_err(|e| e.to_string())?.0;
         apply_backdrop(hwnd, false);
+        harden_main_webview(window);
         Ok(())
     }
 
@@ -114,5 +181,25 @@ pub fn set_windows_shell_state(app: tauri::AppHandle, dark: bool) -> Result<(), 
     {
         let _ = (app, dark);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_main_navigation;
+
+    #[test]
+    fn blocks_main_webview_escape_while_allowing_spa_root() {
+        let dev = tauri::Url::parse("http://localhost:1420/").unwrap();
+        assert!(is_allowed_main_navigation("about:blank", Some(&dev)));
+        assert!(is_allowed_main_navigation("http://tauri.localhost/", Some(&dev)));
+        assert!(is_allowed_main_navigation("https://tauri.localhost/index.html?overlay=1", Some(&dev)));
+        assert!(is_allowed_main_navigation("http://localhost:1420/", Some(&dev)));
+        assert!(!is_allowed_main_navigation(
+            "http://tauri.localhost/C:/Users/yu536/harmony/screenshots/desktop_20261126_2.png",
+            Some(&dev)
+        ));
+        assert!(!is_allowed_main_navigation("file:///C:/Users/yu536/test.png", Some(&dev)));
+        assert!(!is_allowed_main_navigation("https://example.com/image.png", Some(&dev)));
     }
 }

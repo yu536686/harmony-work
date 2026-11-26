@@ -5,13 +5,14 @@ import {
 } from "./settingsSections";
 
 describe("settings sections", () => {
-  it("keeps the seven sections in the product navigation order", () => {
+  it("keeps the eight sections in the product navigation order including memory", () => {
     expect(SETTINGS_SECTIONS.map((section) => section.label)).toEqual([
       "账户与云端",
       "模型与 API",
       "渠道与连接",
       "工作区与安全",
       "Agent 与技能",
+      "记忆管理",
       "外观与交互",
       "系统与诊断",
     ]);
@@ -24,6 +25,7 @@ describe("settings sections", () => {
       ["im-gateway", "email"],
       ["workspace", "security"],
       ["agent-config", "ssh-servers"],
+      ["memory"],
       ["appearance"],
       ["runtime-dependencies", "tools", "audit", "debug"],
     ]);
@@ -34,5 +36,9 @@ describe("settings sections", () => {
     expect(
       SETTINGS_SECTIONS.filter((section) => section.legacyRoutes.includes(route)),
     ).toHaveLength(1);
+  });
+
+  it("routes legacy memory into the Settings memory section", () => {
+    expect(getLegacySettingsSection("memory")).toBe("memory");
   });
 });

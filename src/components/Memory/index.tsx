@@ -20,7 +20,12 @@ function formatTs(iso?: string | null): string {
   return new Date(iso).toLocaleString();
 }
 
-export default function Memory() {
+export interface MemoryProps {
+  embedded?: boolean;
+  hidePageHeader?: boolean;
+}
+
+export default function Memory({ embedded = false, hidePageHeader = false }: MemoryProps = {}) {
   const { t } = useTranslation();
   const dispatch = useDispatch();
   const { memories } = useSelector((s: RootState) => s.memory);
@@ -110,10 +115,31 @@ export default function Memory() {
   };
 
   return (
-    <div className="page">
-      <div className="page-header">
-        <h1 className="page-title">💡 {t("memory.title")}</h1>
-        <div className="page-header-actions">
+    <div className={embedded ? "memory-embedded" : "page"}>
+      {!hidePageHeader ? (
+        <div className="page-header">
+          <h1 className="page-title">💡 {t("memory.title")}</h1>
+          <div className="page-header-actions">
+            {memories.length > 0 && (
+              <button
+                type="button"
+                className="btn-header btn-header-danger"
+                onClick={() => setConfirmClearOpen(true)}
+              >
+                {t("memory.clearAll")}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-header btn-header-primary"
+              onClick={() => setShowAdd(!showAdd)}
+            >
+              + {t("memory.addMemory")}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="memory-embedded-actions" style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 14 }}>
           {memories.length > 0 && (
             <button
               type="button"
@@ -131,9 +157,9 @@ export default function Memory() {
             + {t("memory.addMemory")}
           </button>
         </div>
-      </div>
+      )}
 
-      <div className="page-body">
+      <div className={embedded ? "memory-embedded-body" : "page-body"}>
         <div
           className="card"
           style={{

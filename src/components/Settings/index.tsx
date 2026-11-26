@@ -38,6 +38,7 @@ import Tools from "../Tools";
 import AuditLog from "../AuditLog";
 import DebugPanel from "../Debug";
 import Diagnostics from "../Diagnostics";
+import Memory from "../Memory";
 import { localizedDependencyRemediation, localizedPrivilegeElevationRemediation } from "../../utils/systemDependencies";
 import { FONT_SCALE_OPTIONS, getFontScale, setFontScale, type FontScale } from "../../utils/fontScale";
 import { preferEnterpriseCapabilityDiagnostics } from "../../utils/enterpriseCapability";
@@ -1923,6 +1924,14 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
               </div>
             </>
           )}
+        </section>
+
+        {/* Memory Management */}
+        <section id="settings-section-memory" className="settings-section-anchor" aria-labelledby="settings-heading-memory" hidden={activeSection !== "memory"} style={{ marginBottom: 32 }}>
+          <h2 id="settings-heading-memory" style={{ fontSize: 15, fontWeight: 600, color: "var(--text-primary)", marginBottom: 16, paddingBottom: 8, borderBottom: "1px solid var(--border)" }}>
+            {t("memory.title")}
+          </h2>
+          {activeSection === "memory" && <Memory embedded hidePageHeader />}
         </section>
 
         {/* Interface */}

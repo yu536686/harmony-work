@@ -1,14 +1,9 @@
 import { getLegacySettingsSection, type SettingsSection } from "../components/Settings/settingsSections";
 import {
-  Brain,
   ClipboardList,
-  Clock3,
   LineChart,
-  Settings2,
   Sparkles,
   SquarePen,
-  UserRoundCheck,
-  Users,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -112,16 +107,8 @@ export const WORKSPACE_NAVIGATION: Record<"work" | "collaboration" | "system", W
       action: "navigate",
     },
   ],
-  collaboration: [
-    { id: "team", route: "team", label: { text: "团队" }, icon: Users, activeRoutes: ["team"], action: "navigate" },
-    { id: "members", route: "members", label: { text: "成员" }, icon: UserRoundCheck, activeRoutes: ["members"], action: "navigate" },
-    { id: "experts", route: "experts", label: { text: "专家" }, icon: Brain, activeRoutes: ["experts"], action: "navigate" },
-    { id: "scheduler", route: "scheduler", label: { key: "nav.scheduler" }, icon: Clock3, activeRoutes: ["scheduler"], action: "navigate" },
-    { id: "memory", route: "memory", label: { key: "nav.memory" }, icon: Brain, activeRoutes: ["memory"], action: "navigate" },
-  ],
-  system: [
-    { id: "settings", route: "settings", label: { key: "nav.settings" }, icon: Settings2, activeRoutes: ["settings"], action: "navigate" },
-  ],
+  collaboration: [],
+  system: [],
 };
 
 const ROUTES = new Set<WorkspaceRoute>([
@@ -145,6 +132,7 @@ const ROUTES = new Set<WorkspaceRoute>([
 const LEGACY_ROUTE_ALIASES: Record<string, { route: WorkspaceRoute; settingsSection?: SettingsSection }> = {
   creative: { route: "creative-music" },
   market: { route: "skills" },
+  scheduler: { route: "task-center" },
   school: { route: "members" },
   pond: { route: "team" },
 };

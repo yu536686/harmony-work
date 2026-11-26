@@ -78,6 +78,10 @@ export const sessionsSlice = createSlice({
       const s = state.sessions.find((s) => s.id === action.payload.id);
       if (s) s.title = action.payload.title;
     },
+    updateSessionStatus: (state, action: PayloadAction<{ id: string; status: string }>) => {
+      const s = state.sessions.find((s) => s.id === action.payload.id);
+      if (s) s.status = action.payload.status;
+    },
     setActiveSession: (state, action: PayloadAction<string | null>) => {
       state.activeSessionId = action.payload;
     },

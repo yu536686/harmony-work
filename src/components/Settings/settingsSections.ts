@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   Bot,
+  Brain,
   Cloud,
   Paintbrush,
   Plug,
@@ -15,6 +16,7 @@ export type SettingsSection =
   | "channels"
   | "workspace-security"
   | "agent-skills"
+  | "memory"
   | "appearance"
   | "system-diagnostics";
 
@@ -61,6 +63,13 @@ export const SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     icon: Bot,
     fieldIds: ["agent-config", "ssh-servers"],
     legacyRoutes: [],
+  },
+  {
+    id: "memory",
+    label: "记忆管理",
+    icon: Brain,
+    fieldIds: ["memory"],
+    legacyRoutes: ["memory"],
   },
   {
     id: "appearance",

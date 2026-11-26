@@ -145,4 +145,27 @@ describe("GlobalSessionRail", () => {
     expect(document.querySelectorAll(".project-session-unread")).toHaveLength(1);
     expect(document.querySelectorAll(".project-session-error")).toHaveLength(1);
   });
+
+  it("stops spinning immediately when runningBySession is explicitly false even if cached session.status is stale running", () => {
+    const project = {
+      id: "workspace:c:/harmony", name: "Harmony", path: "C:\\Harmony", kind: "workspace" as const,
+      system: false,
+      sessions: [
+        { ...sessions[0], id: "omega-1", title: "欧米茄腕表查询", status: "running" },
+      ],
+    };
+    render(<GlobalSessionRail
+      collapsed={false}
+      projects={[project]}
+      activeProjectId={project.id}
+      activeSessionId="omega-1"
+      runningBySession={{ "omega-1": false }}
+      outcomesBySession={{}}
+      labels={{ projects: "项目", createProject: "新建项目", emptyProject: "暂无对话" }}
+      onProjectSelect={vi.fn()} onSelect={vi.fn()} onDelete={vi.fn()}
+      onRemoveProject={vi.fn()} onCreateProject={vi.fn()} t={t}
+    />);
+    expect(screen.getByRole("button", { name: "欧米茄腕表查询" })).toBeInTheDocument();
+    expect(document.querySelectorAll(".project-session-spinner")).toHaveLength(0);
+  });
 });

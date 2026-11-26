@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { render, screen } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { messageImageSrc, safeMessageUrl } from "./messageImage";
-import { localFileKey } from "./linkify";
+import { isLocalPath, localFileKey } from "./linkify";
 
 const convertFileSrc = vi.fn((path: string) => `asset:${path}`);
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => convertFileSrc(path) }));
@@ -34,5 +34,18 @@ describe("conversation images", () => {
     expect(link).toHaveAttribute("href", normalized);
     expect(localFileKey(normalized)).toBe(localFileKey(native));
     expect(localFileKey("/Users/test/Report.pdf")).not.toBe(localFileKey("/Users/test/report.pdf"));
+  });
+
+  it("normalizes leading-slash Windows paths (/C:/...) so clicking never navigates the main WebView", () => {
+    const leadingSlash = "/C:/Users/yu536/harmony/screenshots/desktop_20261126_2.png";
+    const native = "C:\\Users\\yu536\\harmony\\screenshots\\desktop_20261126_2.png";
+    render(createElement(ReactMarkdown, { urlTransform: safeMessageUrl }, `[桌面截图](<${leadingSlash}>)`));
+    const link = screen.getByRole("link", { name: "桌面截图" });
+    const expectedUri = "file:///C:/Users/yu536/harmony/screenshots/desktop_20261126_2.png";
+    expect(link).toHaveAttribute("href", expectedUri);
+    expect(isLocalPath(leadingSlash)).toBe(true);
+    expect(isLocalPath(expectedUri)).toBe(true);
+    expect(localFileKey(leadingSlash)).toBe(localFileKey(native));
+    expect(messageImageSrc(leadingSlash)).toBe(`asset:${native}`);
   });
 });

@@ -1218,6 +1218,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
         // Correct stale running state from DB
         if (s && s.status !== "running") {
           dispatch(chatActions.setRunning({ sessionId: displaySessionId, running: false }));
+          dispatch(sessionsActions.updateSessionStatus({ id: displaySessionId, status: s.status || "idle" }));
           dispatch(chatActions.clearStreaming(displaySessionId));
         }
       } catch (e) {
@@ -1623,6 +1624,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           }));
           flushBufferedDelta(boundSessionId);
           dispatch(chatActions.setRunning({ sessionId: boundSessionId, running: false }));
+          dispatch(sessionsActions.updateSessionStatus({ id: boundSessionId, status: "idle" }));
           dispatch(chatActions.freezeStreaming(boundSessionId));
           dispatch(chatActions.removeOptimisticMessages(boundSessionId));
           setAnnotationDraftsBySession((current) => {
@@ -1676,6 +1678,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           }));
           flushBufferedDelta(boundSessionId);
           dispatch(chatActions.setRunning({ sessionId: boundSessionId, running: false }));
+          dispatch(sessionsActions.updateSessionStatus({ id: boundSessionId, status: "idle" }));
           dispatch(chatActions.clearStreaming(boundSessionId));
           dispatch(chatActions.removeOptimisticMessages(boundSessionId));
           setAnnotationDraftsBySession((current) => {
@@ -1702,6 +1705,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           // Also use boundSessionId for error — clears running state for the correct session.
           flushBufferedDelta(boundSessionId);
           dispatch(chatActions.setRunning({ sessionId: boundSessionId, running: false }));
+          dispatch(sessionsActions.updateSessionStatus({ id: boundSessionId, status: "idle" }));
           dispatch(chatActions.clearStreaming(boundSessionId));
           setSendError((event as { type: "error"; message: string }).message ?? "Unknown error");
           setAnnotationDraftsBySession((current) => {
@@ -1910,7 +1914,9 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
 
   function showSessionMenu(event: React.MouseEvent<HTMLElement>, session: Session, project: ChatProject) {
     const title = session.title || t("chat.defaultTitle");
-    const busy = Boolean(isRunning[session.id] || session.status === "running");
+    const busy =
+      isRunning[session.id] === true ||
+      (isRunning[session.id] === undefined && session.status === "running");
     const pinned = pinnedSessions.has(session.id);
     const destinations: ConversationMenuAction[] = chatProjects.filter(item => item.kind === "workspace" && item.path && item.id !== project.id)
       .map(item => ({ label: item.name, icon: FolderOpen, run: () => { void moveSession(item.path); } }));
@@ -3776,7 +3782,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   );
 }
 
-import { linkifyPaths, stripSendMarkers, isLocalPath, localFileKey, uriToNativePath } from "../../utils/linkify";
+import { linkifyPaths, stripSendMarkers, isLocalPath, localFileKey, localPathToUri, uriToNativePath } from "../../utils/linkify";
 
 function harmonyCutProjectIdFromHref(href: string | undefined): string | null {
   if (!href) return null;
@@ -3867,15 +3873,16 @@ function MessageContent({ content, onOpenHarmonyCut, onOpenArtifact, onOpenBrows
                 );
               }
               if (isLocalPath(href)) {
+                const normalizedUri = localPathToUri(uriToNativePath(href!));
                 return (
                   <a
                     href="#"
-                    data-conversation-file={href}
-                    title={href}
+                    data-conversation-file={normalizedUri}
+                    title={uriToNativePath(href!)}
                     style={{ cursor: "pointer" }}
                     onClick={(e) => {
                       e.preventDefault();
-                      onOpenArtifact?.(href!);
+                      onOpenArtifact?.(normalizedUri);
                     }}
                   >
                     {children}
@@ -3896,7 +3903,34 @@ function MessageContent({ content, onOpenHarmonyCut, onOpenArtifact, onOpenBrows
                   </a>
                 );
               }
-              return <a href={href}>{children}</a>;
+              if (href.startsWith("#")) {
+                return <a href={href}>{children}</a>;
+              }
+              if (/^mailto:/i.test(href)) {
+                return (
+                  <a
+                    href={href}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void openPath(href);
+                    }}
+                  >
+                    {children}
+                  </a>
+                );
+              }
+              // Never allow an unhandled href (e.g. relative or malformed path) to navigate the main WebView.
+              return (
+                <a
+                  href="#"
+                  title={href}
+                  onClick={(e) => {
+                    e.preventDefault();
+                  }}
+                >
+                  {children}
+                </a>
+              );
             },
             // Code blocks with language label; mermaid gets special rendering
             code: ({ className, children, ...props }) => {
@@ -3950,7 +3984,7 @@ function MessageContent({ content, onOpenHarmonyCut, onOpenArtifact, onOpenBrows
                   alt={alt || "image"}
                   className="message-image"
                   onClick={(event) => {
-                    if (src && isLocalPath(src)) onOpenArtifact?.(src);
+                    if (src && isLocalPath(src)) onOpenArtifact?.(localPathToUri(uriToNativePath(src)));
                     else if (src && /^https?:\/\//i.test(src)) onOpenBrowser?.(src, alt);
                     event.stopPropagation();
                   }}

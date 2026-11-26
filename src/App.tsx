@@ -9,8 +9,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Sun,
-  UsersRound,
-  Settings2,
   Minus,
   Square as WindowSquare,
   X,
@@ -43,7 +41,7 @@ import { DirectFileSender } from "./directFileSender";
 import PortalButton from "./components/PortalEffects/PortalButton";
 import { playThemeHalo, usePortalLight } from "./components/PortalEffects/portalLight";
 import BrandWordmark from "./components/BrandWordmark";
-import SidebarSection, { SidebarDisclosure } from "./components/SidebarSection";
+import { SidebarDisclosure } from "./components/SidebarSection";
 import { NativeUpdateBridge, UpdateBadge } from "./updates/UpdateControls";
 import { nativeUpdateStore } from "./updates/nativeUpdateStore";
 import Toaster from "./components/Toaster";
@@ -134,6 +132,18 @@ function WindowTitlebar({
           <BrandWordmark className="spatial-titlebar-wordmark" />
           <UpdateBadge />
         </div>
+        {onToggleSidebar && (
+          <button
+            type="button"
+            className="spatial-titlebar-action spatial-sidebar-toggle"
+            title={sidebarCollapsed ? "展开导航栏" : "收起导航栏"}
+            aria-label={sidebarCollapsed ? "展开导航栏" : "收起导航栏"}
+            onClick={onToggleSidebar}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={15} strokeWidth={1.8} /> : <PanelLeftClose size={15} strokeWidth={1.8} />}
+          </button>
+        )}
         {runningCount > 0 && onOpenTasks && (
           <button
             type="button"
@@ -167,17 +177,6 @@ function WindowTitlebar({
         )}
       </div>
       <div className="spatial-titlebar-right" onDoubleClick={(event) => event.stopPropagation()}>
-        {onToggleSidebar && (
-          <button
-            type="button"
-            className="spatial-titlebar-action"
-            title={sidebarCollapsed ? "展开导航栏" : "收起导航栏"}
-            aria-label={sidebarCollapsed ? "展开导航栏" : "收起导航栏"}
-            onClick={onToggleSidebar}
-          >
-            {sidebarCollapsed ? <PanelLeftOpen size={15} strokeWidth={1.8} /> : <PanelLeftClose size={15} strokeWidth={1.8} />}
-          </button>
-        )}
         {onToggleColorMode && (
           <button
             type="button"
@@ -220,7 +219,24 @@ function AppContent() {
   ), [runningSessions, sessionOutcomes]);
   const [creativeFocus, setCreativeFocus] = useState<{ id: string; result: boolean } | null>(null);
   const [schedulerFocus, setSchedulerFocus] = useState<string | null>(null);
+  const [schedulerFocusNonce, setSchedulerFocusNonce] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
+
+  // Suppress WebView2 / browser default context menu (Reload, Save As, Print, etc.)
+  // everywhere except active editable text fields; custom React context menus still work.
+  useEffect(() => {
+    const suppressGenericContextMenu = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const editable = target?.closest(
+        "input:not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled]), [contenteditable='true'], [contenteditable='']",
+      );
+      if (editable) return;
+      event.preventDefault();
+    };
+    window.addEventListener("contextmenu", suppressGenericContextMenu);
+    return () => window.removeEventListener("contextmenu", suppressGenericContextMenu);
+  }, []);
   useEffect(() => {
     if (showOnboarding || IS_OVERLAY) return;
     const shortcut = (event: KeyboardEvent) => {
@@ -235,11 +251,6 @@ function AppContent() {
   const [marketingUser, setMarketingUser] = useState<MarketingUser | null>(() => readRememberedMarketingUser());
   const [marketingExpanded, setMarketingExpanded] = useState(!IS_WINDOWS);
   const [creativeExpanded, setCreativeExpanded] = useState(!IS_WINDOWS);
-  const [systemExpanded, setSystemExpanded] = useState(!IS_WINDOWS);
-  const [collaborationExpanded, setCollaborationExpanded] = useState(() => {
-    const saved = localStorage.getItem("harmony-work.collaboration-expanded");
-    return saved !== null ? saved !== "false" : !IS_WINDOWS;
-  });
   const [mobileBridgeOpen, setMobileBridgeOpen] = useState(false);
   const [mobileBridgeRevision, setMobileBridgeRevision] = useState(0);
   const [mobilePeerState, setMobilePeerState] = useState<"connecting" | "direct" | "fallback">("fallback");
@@ -356,15 +367,19 @@ function AppContent() {
       if (!sessionId) return;
       if (type === "run_status") {
         dispatch(chatActions.setRunning({ sessionId, running: true }));
+        dispatch(sessionsActions.updateSessionStatus({ id: sessionId, status: "running" }));
       } else if (type === "done") {
         dispatch(chatActions.setRunning({ sessionId, running: false }));
+        dispatch(sessionsActions.updateSessionStatus({ id: sessionId, status: "idle" }));
         const isOpen = store.getState().sessions.activeSessionId === sessionId && activeTab === "chat" && document.visibilityState === "visible";
         dispatch(chatActions.setSessionOutcome({ sessionId, outcome: isOpen ? null : "unread" }));
       } else if (type === "error") {
         dispatch(chatActions.setRunning({ sessionId, running: false }));
+        dispatch(sessionsActions.updateSessionStatus({ id: sessionId, status: "idle" }));
         dispatch(chatActions.setSessionOutcome({ sessionId, outcome: "error" }));
       } else if (type === "cancelled") {
         dispatch(chatActions.setRunning({ sessionId, running: false }));
+        dispatch(sessionsActions.updateSessionStatus({ id: sessionId, status: "idle" }));
       }
     });
     return () => { void unlisten.then((fn) => fn()); };
@@ -473,10 +488,6 @@ function AppContent() {
   useEffect(() => {
     localStorage.setItem("workbuddy.sidebarCollapsed", String(sidebarCollapsed));
   }, [sidebarCollapsed]);
-
-  useEffect(() => {
-    localStorage.setItem("harmony-work.collaboration-expanded", String(collaborationExpanded));
-  }, [collaborationExpanded]);
 
   // Pond IDE assistant → jump to main Chat (鱼池CLI tab).
   useEffect(() => {
@@ -600,6 +611,7 @@ function AppContent() {
         console.error("[IM] im_session_done error:", e);
       }
       dispatch(chatActions.setRunning({ sessionId: sid, running: false }));
+      dispatch(sessionsActions.updateSessionStatus({ id: sid, status: "idle" }));
       dispatch(chatActions.clearStreaming(sid));
     });
     return () => { unlisten.then((fn) => fn()); };
@@ -701,7 +713,8 @@ function AppContent() {
       setActiveTab(target.kind === "image" ? "creative-image" : "creative-music");
     } else {
       setSchedulerFocus(target.taskId);
-      setActiveTab("scheduler");
+      setSchedulerFocusNonce((value) => value + 1);
+      setActiveTab("task-center");
     }
   };
 
@@ -901,20 +914,6 @@ function AppContent() {
         <button type="button" className="sidebar-search" title="搜索与命令" aria-label="搜索与命令" onClick={() => setSearchOpen(true)}><Search size={16} /><span>搜索</span></button>
         <nav className="sidebar-nav" aria-label="功能模块">
           {WORKSPACE_NAVIGATION.work.map(renderNavigationItem)}
-
-          <SidebarSection label="协作" icon={UsersRound} expanded={collaborationExpanded && !sidebarCollapsed}
-            onToggle={() => { if (sidebarCollapsed) setSidebarCollapsed(false); setCollaborationExpanded(value => sidebarCollapsed || !value); }}>
-            <div className="sidebar-navigation-group">
-              {WORKSPACE_NAVIGATION.collaboration.map(renderNavigationItem)}
-            </div>
-          </SidebarSection>
-
-          <SidebarSection label="系统" icon={Settings2} expanded={systemExpanded && !sidebarCollapsed}
-            onToggle={() => { if (sidebarCollapsed) setSidebarCollapsed(false); setSystemExpanded(value => sidebarCollapsed || !value); }}>
-            <div className="sidebar-navigation-group">
-              {WORKSPACE_NAVIGATION.system.map(renderNavigationItem)}
-            </div>
-          </SidebarSection>
         </nav>
         <div ref={setChatSidebarHost} className="sidebar-conversations" aria-label={t("chat.projects")} />
         </div>
@@ -1041,7 +1040,7 @@ function AppContent() {
           {mountedTabs.has("scheduler") && (
             <div className="tab-panel" hidden={activeTab !== "scheduler"}>{highLevelUnlocked ? <Scheduler focusedTaskId={schedulerFocus} /> : requireLoginPanel(t("nav.scheduler"))}</div>
           )}
-          {mountedTabs.has("task-center") && <div className="tab-panel" hidden={activeTab !== "task-center"}><TaskCenter key={marketingUser?.id ?? "local"} sessionActivity={sessionActivity} onNavigate={navigateTask} /></div>}
+          {mountedTabs.has("task-center") && <div className="tab-panel" hidden={activeTab !== "task-center"}><TaskCenter key={marketingUser?.id ?? "local"} sessionActivity={sessionActivity} onNavigate={navigateTask} focusedSchedulerTaskId={schedulerFocus} schedulerFocusNonce={schedulerFocusNonce} /></div>}
           {mountedTabs.has("workflows") && <div className="tab-panel" hidden={activeTab !== "workflows"}><WorkflowTemplates onUse={useDeliveryTemplate} /></div>}
           {mountedTabs.has("settings") && (
             <div className="tab-panel" hidden={activeTab !== "settings"} data-settings-section={settingsSection}>
