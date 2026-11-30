@@ -15,7 +15,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
 [![Codex](https://img.shields.io/badge/Agent-Codex%20Harness-111111?style=flat-square)](https://github.com/openai/codex)
 
-[下载 Windows 版](https://www.harmonywork.com.cn/workbuddy#download) · [下载 macOS 预览版](https://download.harmonywatch.cn/releases/Harmony-Work-1.1.2-macos-arm64-offline-r2.dmg) · [功能概览](#功能概览) · [Windows 安装](#windows-安装) · [macOS 预览版](#macos-预览版) · [源码构建](#从源码构建) · [常见问题](#常见问题)
+[下载 Windows 版](https://www.harmonywork.com.cn/workbuddy#download) · [下载 macOS 预览版](https://download.harmonywatch.cn/releases/Harmony-Work-2.1.0-macos-arm64-offline.dmg) · [功能概览](#功能概览) · [Windows 安装](#windows-安装) · [macOS 预览版](#macos-预览版) · [源码构建](#从源码构建) · [常见问题](#常见问题)
 
 </div>
 
@@ -268,7 +268,7 @@ target\x86_64-pc-windows-msvc\release\bundle\msi\
 
 macOS 版目前提供 Apple Silicon（arm64）预览包，最低系统版本为 macOS 13.5。Intel Mac 暂不支持；macOS 的功能适配和完整回归仍在进行中，与 Windows 版的功能不完全一致。
 
-从 [Harmony Work 官网下载 macOS 预览版](https://www.harmonywork.com.cn/workbuddy#download)，或直接从 [腾讯云 CDN 下载](https://download.harmonywatch.cn/releases/Harmony-Work-1.1.2-macos-arm64-offline-r2.dmg)。当前文件为 `Harmony-Work-1.1.2-macos-arm64-offline-r2.dmg`，大小为 601,997,432 字节（574.1 MB），SHA-256：
+从 [Harmony Work 官网下载 macOS 预览版](https://www.harmonywork.com.cn/workbuddy#download)，或直接从 [腾讯云 CDN 下载](https://download.harmonywatch.cn/releases/Harmony-Work-2.1.0-macos-arm64-offline.dmg)。当前文件为 `Harmony-Work-1.1.2-macos-arm64-offline-r2.dmg`，大小为 601,997,432 字节（574.1 MB），SHA-256：
 
 ```text
 6f72dd0ae1224c76359fc639f75538aa3647cd686f001052f8522359c14869a8
