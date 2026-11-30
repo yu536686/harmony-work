@@ -26,46 +26,46 @@
 
 /* ── Spatial Light Mode (Default — Airy Translucent Mica + Pure Canvas) ─── */
 [data-platform="windows"][data-color-mode="light"] {
-  /* Translucent shell lets Windows 11 native DWM Mica bleed through softly */
-  --spatial-shell-bg: rgba(246, 245, 252, 0.62);
-  --spatial-rail-bg: rgba(248, 247, 253, 0.44);
-  --spatial-stage-bg: rgba(255, 255, 255, 0.92);
-  --spatial-surface-1: rgba(255, 255, 255, 0.88);
-  --spatial-surface-2: rgba(245, 243, 252, 0.86);
-  --spatial-surface-tray: rgba(240, 238, 248, 0.78);
-  --spatial-glass: rgba(255, 255, 255, 0.78);
-  --spatial-glass-strong: rgba(255, 255, 255, 0.96);
+  /* 2.2.0 Unified Pure-White Windows Surface: titlebar, sidebar, and main stage blend seamlessly */
+  --spatial-shell-bg: #ffffff;
+  --spatial-rail-bg: #ffffff;
+  --spatial-stage-bg: #ffffff;
+  --spatial-surface-1: #ffffff;
+  --spatial-surface-2: #f7f7f9;
+  --spatial-surface-tray: #f5f6f8;
+  --spatial-glass: rgba(255, 255, 255, 0.96);
+  --spatial-glass-strong: #ffffff;
 
   --spatial-violet: #7654e8;
   --spatial-violet-bright: #8b5cf6;
   --spatial-violet-deep: #5b3fd6;
-  --spatial-violet-soft: rgba(118, 84, 232, 0.09);
-  --spatial-violet-hover: rgba(118, 84, 232, 0.14);
-  --spatial-violet-glow: rgba(124, 92, 255, 0.24);
+  --spatial-violet-soft: rgba(118, 84, 232, 0.08);
+  --spatial-violet-hover: rgba(118, 84, 232, 0.13);
+  --spatial-violet-glow: rgba(124, 92, 255, 0.22);
 
-  --spatial-border-subtle: rgba(110, 96, 168, 0.11);
-  --spatial-border-default: rgba(110, 96, 168, 0.18);
+  --spatial-border-subtle: rgba(15, 23, 42, 0.07);
+  --spatial-border-default: rgba(15, 23, 42, 0.12);
   --spatial-border-strong: rgba(124, 92, 255, 0.42);
-  --spatial-specular: rgba(255, 255, 255, 0.92);
+  --spatial-specular: rgba(255, 255, 255, 0.96);
 
-  --spatial-ink-1: #181822;
-  --spatial-ink-2: #525264;
-  --spatial-ink-3: #848499;
+  --spatial-ink-1: #18181f;
+  --spatial-ink-2: #52525e;
+  --spatial-ink-3: #868695;
 
-  --spatial-shadow-stage: 0 8px 34px rgba(28, 22, 66, 0.06), 0 1px 2px rgba(28, 22, 66, 0.04), inset 0 1px 0 var(--spatial-specular);
-  --spatial-shadow-card: 0 6px 20px rgba(28, 22, 66, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --spatial-shadow-composer: 0 12px 36px rgba(38, 28, 88, 0.08), 0 2px 6px rgba(38, 28, 88, 0.04);
+  --spatial-shadow-stage: none;
+  --spatial-shadow-card: 0 2px 10px rgba(15, 23, 42, 0.04);
+  --spatial-shadow-composer: 0 8px 28px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
 
   --bg-primary: #ffffff;
   --bg-secondary: #ffffff;
-  --bg-tertiary: #f4f3fa;
-  --bg-hover: rgba(118, 84, 232, 0.07);
+  --bg-tertiary: #f5f6f8;
+  --bg-hover: rgba(15, 23, 42, 0.045);
   --border: var(--spatial-border-subtle);
   --border-color: var(--spatial-border-subtle);
-  --sidebar-bg: transparent;
-  --sidebar-border: transparent;
-  --topbar-bg: var(--spatial-glass);
-  --panel-sidebar-bg: rgba(250, 249, 254, 0.85);
+  --sidebar-bg: #ffffff;
+  --sidebar-border: var(--spatial-border-subtle);
+  --topbar-bg: #ffffff;
+  --panel-sidebar-bg: #ffffff;
   --text-primary: var(--spatial-ink-1);
   --text-secondary: var(--spatial-ink-2);
   --text-muted: var(--spatial-ink-3);
@@ -74,11 +74,11 @@
   --accent-hover: var(--spatial-violet-deep);
   --accent-dim: var(--spatial-violet-soft);
   --accent-muted: var(--spatial-violet-soft);
-  --msg-user-bg: rgba(118, 84, 232, 0.09);
-  --msg-user-border: rgba(118, 84, 232, 0.16);
+  --msg-user-bg: #f4f5f7;
+  --msg-user-border: rgba(15, 23, 42, 0.07);
   --msg-ai-bg: transparent;
   --msg-ai-border: transparent;
-  --scrollbar-thumb: rgba(118, 84, 232, 0.2);
+  --scrollbar-thumb: rgba(15, 23, 42, 0.16);
 }
 
 /* ── Spatial Dark Mode (Translucent Dark Mica + Luminous Violet Fluid) ──── */
@@ -2468,4 +2468,78 @@
   border-color: rgba(139, 92, 246, 0.65);
   background: linear-gradient(135deg, rgba(124, 58, 237, 0.24), rgba(192, 132, 252, 0.18));
   box-shadow: 0 6px 18px rgba(118, 84, 232, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+/* ── 2.2.0 Windows Unified Pure-White Light Layout Overrides ────────────── */
+[data-platform="windows"][data-color-mode="light"] html,
+[data-platform="windows"][data-color-mode="light"] body,
+[data-platform="windows"][data-color-mode="light"] #root,
+[data-platform="windows"][data-color-mode="light"] .desktop-window {
+  background: #ffffff !important;
+}
+
+[data-platform="windows"][data-color-mode="light"] .window-titlebar.spatial-titlebar {
+  background: #ffffff !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+[data-platform="windows"][data-color-mode="light"] .app-body {
+  gap: 0 !important;
+  padding: 0 !important;
+  background: #ffffff !important;
+}
+
+[data-platform="windows"][data-color-mode="light"] .sidebar {
+  background: #ffffff !important;
+  border-right: 1px solid rgba(15, 23, 42, 0.06) !important;
+  box-shadow: none !important;
+}
+
+[data-platform="windows"][data-color-mode="light"] .main-content {
+  border-radius: 0 !important;
+  border: 0 !important;
+  background: #ffffff !important;
+  box-shadow: none !important;
+}
+
+[data-platform="windows"][data-color-mode="light"] .main-content::before {
+  display: none !important;
+}
+
+[data-platform="windows"][data-color-mode="light"] .chat-topbar {
+  background: #ffffff !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06) !important;
+}
+
+[data-platform="windows"][data-color-mode="light"] .chat-main.is-draft .chat-topbar {
+  border-bottom-color: transparent !important;
+}
+
+[data-platform="windows"][data-color-mode="light"] .nav-item:hover,
+[data-platform="windows"][data-color-mode="light"] .project-session-row:hover {
+  background: rgba(15, 23, 42, 0.045);
+}
+
+[data-platform="windows"][data-color-mode="light"] .nav-item.active,
+[data-platform="windows"][data-color-mode="light"] .project-session-row.active {
+  background: rgba(15, 23, 42, 0.055);
+  border-color: transparent !important;
+  border-left-color: transparent !important;
+  color: var(--spatial-ink-1);
+}
+
+[data-platform="windows"][data-color-mode="light"] .nav-item.active svg {
+  color: var(--spatial-violet);
+}
+
+[data-platform="windows"][data-color-mode="light"] .spatial-composer-tray {
+  background: #f6f7f9;
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+[data-platform="windows"][data-color-mode="light"] .page,
+[data-platform="windows"][data-color-mode="light"] .page-header,
+[data-platform="windows"][data-color-mode="light"] .page-body,
+[data-platform="windows"][data-color-mode="light"] .workbench-panel {
+  background: #ffffff;
 }

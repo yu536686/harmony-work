@@ -205,7 +205,7 @@ test("Windows release metadata and full installer stay aligned without widening 
     ]);
 
   assert.equal(packageJson.name, "harmony-work");
-  assert.equal(packageJson.version, "2.1.0");
+  assert.equal(packageJson.version, "2.2.0");
   assert.equal(packageLock.version, packageJson.version);
   assert.equal(packageLock.packages[""].version, packageJson.version);
   assert.equal(tauriConfig.productName, "Harmony Work");

@@ -1,6 +1,6 @@
 param([string]$Version='1.1.5',[Parameter(Mandatory=$true)][string]$InstalledPayload,[Parameter(Mandatory=$true)][string]$BaselineInstall,[Parameter(Mandatory=$true)][string]$BaselineManagedRuntime,[string]$CompatibleManagedRuntime='',[string]$OutputDirectory='',[string]$MakeNsis='makensis.exe')
 $ErrorActionPreference='Stop'
-if($Version -notmatch '^(?:1\.1\.(?:1|2(?:-rc\.[1-9]\d*)?|[345](?:-rc[1-9]\d*)?)|2\.1\.(?:0|[1-9]\d*)(?:-rc[1-9]\d*)?)$'){throw 'Expected a supported Harmony Work 1.1 or 2.1 release'}
+if($Version -notmatch '^(?:1\.1\.(?:1|2(?:-rc\.[1-9]\d*)?|[345](?:-rc[1-9]\d*)?)|2\.[12]\.(?:0|[1-9]\d*)(?:-rc[1-9]\d*)?)$'){throw 'Expected a supported Harmony Work 1.1 or 2.1 release'}
 $exe=Join-Path $InstalledPayload 'harmony-work.exe'
 $embedded=(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
 if($embedded -ne $Version){throw "Embedded EXE version $embedded differs from requested $Version"}

@@ -6,7 +6,7 @@
 
 **让 AI 不只回答问题，还能在项目、文档、创作、工具与 IM 会话中完成工作。**
 
-[![Version](https://img.shields.io/badge/source-2.1.0-7654E8?style=flat-square)](https://www.harmonywork.com.cn/)
+[![Version](https://img.shields.io/badge/source-2.2.0-7654E8?style=flat-square)](https://www.harmonywork.com.cn/)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](#windows-安装)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20Preview-000000?style=flat-square&logo=apple&logoColor=white)](#macos-预览版)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
@@ -87,16 +87,16 @@ flowchart LR
 
 正式发布的全量包使用 WPF 安装界面，内置 Tauri 应用、离线 WebView2、Node.js、Python 嵌入式运行时、PortableGit、WeCom CLI、浏览器与桌面自动化组件，以及 Harmony Cut 的 Python 依赖。私有运行时不会覆盖系统环境；Python 无须通过系统 MSI 安装。企业微信授权、账号登录和模型 API Key 仍需由用户自行配置。
 
-当前源码版本为 `2.1.0`，Windows 提供正式全量离线包和轻量更新包（兼容 `2.0.0` 运行时基线）；macOS 下载保持独立发布。构建产物与独立深度卸载器不纳入 Git 仓库。
+当前源码版本为 `2.2.0`，Windows 提供正式全量离线包和轻量更新包（兼容 `2.0.0` 运行时基线）；macOS 下载保持独立发布。构建产物与独立深度卸载器不纳入 Git 仓库。
 
-本版全面升级 Spatial Studio 视觉体验，新增中文多步骤任务规划卡片、执行中插话引导合并展示与 `ask_user` 方案确认卡片，重构新一代长期记忆与语义向量整理机制，升级企业微信群聊分身与每渠道独立会话 `/new`，并下线旧版团队/锦鲤协作系统。发布范围与校验值见 [2.1.0 发布记录](docs/releases/windows-2.1.0.md)。
+本版全面升级 Spatial Studio 视觉体验，新增中文多步骤任务规划卡片、执行中插话引导合并展示与 `ask_user` 方案确认卡片，重构新一代长期记忆与语义向量整理机制，升级企业微信群聊分身与每渠道独立会话 `/new`，并下线旧版团队/锦鲤协作系统。发布范围与校验值见 [2.2.0 发布记录](docs/releases/windows-2.2.0.md)。
 
 ### 1. 下载安装包
 
 从 [Harmony Work 官网](https://www.harmonywork.com.cn/workbuddy#download) 下载 Windows x64 安装包。官网入口会跳转至腾讯云 CDN，当前文件为：
 
-- [2.1.0 全量离线安装包](https://download.harmonywatch.cn/releases/Harmony-Work-2.1.0-x64-setup.exe)：首次安装或运行环境不完整时使用。
-- [2.1.0 轻量更新包](https://download.harmonywatch.cn/releases/Harmony-Work-2.1.0-x64-light.exe)：需要已有兼容的 Windows 完整安装，复用已安装的运行环境。
+- [2.2.0 全量离线安装包](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.0-x64-setup.exe)：首次安装或运行环境不完整时使用。
+- [2.2.0 轻量更新包](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.0-x64-light.exe)：需要已有兼容的 Windows 完整安装，复用已安装的运行环境。
 
 需要核对文件完整性时，在安装包所在目录运行：
 
