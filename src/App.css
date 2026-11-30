@@ -316,6 +316,8 @@ body {
   overscroll-behavior: contain;
 }
 
+.sidebar-primary { display: contents; }
+
 .sidebar-nav {
   display: flex;
   flex-direction: column;

@@ -2,7 +2,7 @@ use crate::codex_runtime::background::{run_codex_background, CodexBackgroundOpti
 use crate::store::{db::ScheduledTask, AppState, Database};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
@@ -152,19 +152,59 @@ fn is_memory_consolidation_prompt(task_prompt: &str) -> bool {
     task_prompt.contains(MEMORY_CONSOLIDATION_MARKER)
 }
 
-fn memory_revision(db: &Database) -> Vec<(String, String, f64, Option<String>)> {
-    db.list_memories_for_owner("xiaoheng")
-        .unwrap_or_default()
+#[derive(PartialEq)]
+struct MemoryRevisionEntry {
+    content: String,
+    category: String,
+    kind: String,
+    visibility: String,
+    confidence: f64,
+    last_seen_at: Option<DateTime<Utc>>,
+}
+
+type MemoryRevision = BTreeMap<String, MemoryRevisionEntry>;
+
+fn memory_revision(db: &Database) -> anyhow::Result<MemoryRevision> {
+    Ok(db.list_memories_for_owner("xiaoheng")?
         .into_iter()
         .map(|memory| {
-            (
-                memory.id,
-                memory.content,
-                memory.confidence,
-                memory.last_seen_at.map(|time| time.to_rfc3339()),
-            )
+            (memory.id, MemoryRevisionEntry {
+                content: memory.content,
+                category: memory.category,
+                kind: memory.kind,
+                visibility: memory.visibility,
+                confidence: memory.confidence,
+                last_seen_at: memory.last_seen_at,
+            })
         })
-        .collect()
+        .collect())
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+struct MemoryChanges {
+    added: usize,
+    updated: usize,
+    removed: usize,
+}
+
+fn memory_changes(before: &MemoryRevision, after: &MemoryRevision) -> MemoryChanges {
+    let mut changes = MemoryChanges::default();
+    for (id, row) in after {
+        match before.get(id) {
+            None => changes.added += 1,
+            Some(prior) if prior != row => changes.updated += 1,
+            _ => {}
+        }
+    }
+    changes.removed = before.keys().filter(|id| !after.contains_key(*id)).count();
+    changes
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaskRunOutcome {
+    status: &'static str,
+    error: Option<String>,
+    memory_changes: Option<MemoryChanges>,
 }
 
 fn build_memory_consolidation_snapshot(db: &Database) -> String {
@@ -572,9 +612,9 @@ pub async fn ensure_memory_consolidation_task(
 pub async fn run_memory_consolidation_now(
     state: State<'_, AppState>,
     cron_expression: Option<String>,
-) -> Result<String, String> {
+) -> Result<TaskRunOutcome, String> {
     let task = ensure_memory_consolidation_task_inner(&state, cron_expression.as_deref()).await?;
-    run_task_now(state, task.id).await
+    Ok(execute_task(state.app_handle.clone(), task.id, task.task_prompt, state.db.clone()).await)
 }
 
 #[tauri::command]
@@ -708,13 +748,13 @@ pub async fn execute_task(
     task_id: String,
     task_prompt: String,
     db: Arc<Mutex<Database>>,
-) {
+) -> TaskRunOutcome {
     let Some(_running_guard) = RunningTaskGuard::try_acquire(&task_id) else {
         info!(
             "Scheduled task {} is already running; skipping overlapping execution",
             task_id
         );
-        return;
+        return TaskRunOutcome { status: "running", error: None, memory_changes: None };
     };
     info!("Executing scheduled task with codex exec: {}", task_id);
     let task_name = {
@@ -773,39 +813,42 @@ pub async fn execute_task(
         },
     )
     .await;
-    let final_status = if result.is_err() {
-        "failed"
-    } else if let Some(previous) = previous_memory_revision {
+    let outcome = {
         let db = db.lock().await;
-        if memory_revision(&db) == previous {
+        let changes = previous_memory_revision.map(|previous| {
+            let after = memory_revision(&db)?;
+            Ok::<_, anyhow::Error>(memory_changes(&previous?, &after))
+        }).transpose();
+        let (memory_changes, verification_error) = match changes {
+            Ok(changes) => (changes, None),
+            Err(error) => (None, Some(format!("无法核对记忆写入结果：{error}"))),
+        };
+        let error = result.err().or(verification_error);
+        let status = if error.is_some() {
+            "failed"
+        } else if memory_changes.as_ref() == Some(&MemoryChanges::default()) {
             "no_change"
         } else {
             "success"
-        }
-    } else {
-        "success"
+        };
+        let _ = db.update_task_run_status(&task_id, status);
+        TaskRunOutcome { status, error, memory_changes }
     };
-    {
-        let db = db.lock().await;
-        let _ = db.update_task_run_status(&task_id, final_status);
-    }
-    let _ = app.emit(
-        &format!("task_status_{task_id}"),
-        serde_json::json!({
-            "status": final_status,
-            "error": result.as_ref().err(),
-        }),
-    );
+    let _ = app.emit(&format!("task_status_{task_id}"), &outcome);
     info!(
-        "Scheduled task {} completed through codex exec (success={})",
+        "Scheduled task {} completed through codex exec (status={})",
         task_id,
-        result.is_ok()
+        outcome.status
     );
+    outcome
 }
 
 #[cfg(test)]
 mod memory_consolidation_tests {
-    use super::{build_memory_consolidation_snapshot, build_memory_consolidation_template};
+    use super::{
+        build_memory_consolidation_snapshot, build_memory_consolidation_template,
+        memory_changes, memory_revision, MemoryChanges,
+    };
     use crate::store::Database;
 
     #[test]
@@ -825,6 +868,26 @@ mod memory_consolidation_tests {
 
         let snapshot = build_memory_consolidation_snapshot(&db);
         assert!(snapshot.contains("简洁的中文结论"), "{snapshot}");
+    }
+
+    #[test]
+    fn consolidation_counts_changes_in_visible_memory_rows_not_embedding_updates() {
+        let db = Database::open_in_memory().unwrap();
+        let save = |content, owner| {
+            db.save_memory(content, "general", 0.8, None, owner, "private", owner, None).unwrap()
+        };
+        let revised = save("Review documents on Friday.", "xiaoheng");
+        let removed = save("Use grayscale for the internal index.", "xiaoheng");
+        let before = memory_revision(&db).unwrap();
+        db.update_memory_embedding(&revised.id, &[0; 4]).unwrap();
+        save("Another owner's private workflow.", "other-owner");
+        assert_eq!(memory_changes(&before, &memory_revision(&db).unwrap()), MemoryChanges::default());
+
+        db.update_memory(&revised.id, None, None, Some("preference"), None).unwrap();
+        db.delete_memory(&removed.id).unwrap();
+        save("Write acceptance notes in Chinese.", "xiaoheng");
+        assert_eq!(memory_changes(&before, &memory_revision(&db).unwrap()),
+            MemoryChanges { added: 1, updated: 1, removed: 1 });
     }
 
     #[test]

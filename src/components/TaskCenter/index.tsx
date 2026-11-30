@@ -22,7 +22,7 @@ export interface TaskCenterProps {
 }
 
 const statusLabels: Record<TaskStatus, string> = {
-  queued: "排队中", running: "进行中", succeeded: "已完成", partial: "部分完成", failed: "失败",
+  queued: "排队中", running: "进行中", succeeded: "已完成", no_change: "无变化", partial: "部分完成", failed: "失败",
   cancelled: "已取消", paused: "已暂停", scheduled: "待调度", idle: "已完成", unknown: "未知",
 };
 const sourceLabels: Record<TaskSource, string> = { session: "会话", im: "IM", harvis: "Harvis", scheduler: "定时任务" };

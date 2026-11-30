@@ -237,6 +237,18 @@ fn endpoint(channel: &str) -> String {
     #[cfg(not(target_os = "macos"))]
     format!("https://download.harmonywatch.cn/updates/windows/x86_64/{channel}.json")
 }
+
+#[cfg(target_os = "macos")]
+fn macos_check_error(error: tauri_plugin_updater::Error, channel: &str) -> String {
+    match error {
+        tauri_plugin_updater::Error::ReleaseNotFound => {
+            let channel_name = if channel == "preview" { "测试" } else { "正式" };
+            format!("Mac {channel_name}频道暂未提供可用的更新信息。请稍后重试，或到官网下载 Mac 安装包。")
+        }
+        other => other.to_string(),
+    }
+}
+
 async fn fresh_update(
     app: &tauri::AppHandle,
     channel: &str,
@@ -257,7 +269,12 @@ async fn fresh_update(
     let update = tokio::time::timeout(Duration::from_secs(15), updater.check())
         .await
         .map_err(|_| "检查更新超时，请重试".to_string())?
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            #[cfg(target_os = "macos")]
+            return macos_check_error(e, channel);
+            #[cfg(not(target_os = "macos"))]
+            e.to_string()
+        })?;
     if let Some(update) = &update {
         if !policy::allowed_platform_download(update.download_url.as_str()) {
             return Err("更新包地址不属于可信发布目录".into());
@@ -776,7 +793,8 @@ pub fn setup(app: &tauri::AppHandle) {
     if saved.next_check_at.is_none() {
         saved.next_check_at = Some(now() + 30 + jitter(30));
     }
-    let owner = (app.config().identifier != "com.harmony.work-ui-preview")
+    let preview_build = matches!(app.config().identifier.as_str(), "com.harmony.work-ui-preview" | "com.harmony.work-macos-preview");
+    let owner = (!preview_build)
         .then(|| {
             std::fs::OpenOptions::new()
                 .create(true)
@@ -820,7 +838,7 @@ pub fn setup(app: &tauri::AppHandle) {
     service.persist();
     app.manage(service.clone());
     let handle = app.clone();
-    if platform_supported() && app.config().identifier != "com.harmony.work-ui-preview" {
+    if platform_supported() && !preview_build {
         tauri::async_runtime::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(15)).await;

@@ -217,7 +217,11 @@ async fn python_items(path: Option<PathBuf>) -> Vec<DiagnosticItem> {
         return items;
     };
     let script = format!("import importlib,json\nr=[]\nfor name in {}:\n try:\n  m=importlib.import_module(name); r.append({{'name':name,'ok':True,'version':str(getattr(m,'__version__','unknown'))}})\n except Exception as e:\n  r.append({{'name':name,'ok':False,'error':type(e).__name__+': '+str(e)}})\nprint(json.dumps(r))", serde_json::to_string(REQUIRED_PYTHON_MODULES).expect("module names"));
-    let result = probe(&path, &["-I", "-c", &script], None, Duration::from_secs(10)).await;
+    #[cfg(target_os = "macos")]
+    let args = ["-I", "-B", "-c", &script];
+    #[cfg(not(target_os = "macos"))]
+    let args = ["-I", "-c", &script];
+    let result = probe(&path, &args, None, Duration::from_secs(10)).await;
     let modules =
         serde_json::from_str::<Vec<serde_json::Value>>(&result.stdout).unwrap_or_default();
     for module in REQUIRED_PYTHON_MODULES {

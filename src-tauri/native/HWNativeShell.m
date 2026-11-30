@@ -1,6 +1,8 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#include <math.h>
 
 static const void *HWSidebarKey = &HWSidebarKey;
 static const void *HWToolbarKey = &HWToolbarKey;
@@ -54,6 +56,141 @@ static NSToolbarItemIdentifier const HWUpdateItem = @"harmony.update";
 
 @implementation HWFlippedView
 - (BOOL)isFlipped { return YES; }
+@end
+
+@interface HWPassiveGlassView : HWFlippedView
+@end
+
+@implementation HWPassiveGlassView
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+@end
+
+@interface HWGlassSidebar : NSObject
+@property (nonatomic, strong) NSView *root;
+@property (nonatomic, strong) NSView *content;
+@property (nonatomic, strong) NSView *track;
+@property (nonatomic, strong) NSView *selection;
+@property (nonatomic, copy) NSString *destination;
+@property (nonatomic) BOOL opaque;
+@property (nonatomic) BOOL dark;
+@property (nonatomic) NSRect selectionTarget;
+- (instancetype)initWithWebView:(WKWebView *)webView;
+- (void)updateTrack:(NSRect)track lens:(NSRect)lens destination:(NSString *)destination collapsed:(BOOL)collapsed;
+@end
+
+static NSView *HWGlassMaterial(BOOL selection, BOOL opaque) {
+    Class glass = opaque ? Nil : NSClassFromString(@"NSGlassEffectView");
+    if (glass) {
+        NSView *view = [[glass alloc] initWithFrame:NSZeroRect];
+        [view setValue:@(selection ? 1 : 0) forKey:@"style"];
+        if (selection && [view respondsToSelector:NSSelectorFromString(@"setEffectIsInteractive:")]) {
+            [view setValue:@YES forKey:@"effectIsInteractive"];
+        }
+        return view;
+    }
+    if (!selection && !opaque) {
+        NSVisualEffectView *view = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
+        view.material = NSVisualEffectMaterialSidebar;
+        view.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        view.state = NSVisualEffectStateFollowsWindowActiveState;
+        view.wantsLayer = YES;
+        view.layer.masksToBounds = YES;
+        return view;
+    }
+    NSView *view = [[NSView alloc] initWithFrame:NSZeroRect];
+    view.wantsLayer = YES;
+    return view;
+}
+
+static void HWSetGlassRadius(NSView *view, CGFloat radius) {
+    if ([view respondsToSelector:NSSelectorFromString(@"setCornerRadius:")]) {
+        [view setValue:@(radius) forKey:@"cornerRadius"];
+    } else {
+        view.layer.cornerRadius = radius;
+    }
+}
+
+@implementation HWGlassSidebar
+
+- (instancetype)initWithWebView:(WKWebView *)webView {
+    if (!(self = [super init])) return nil;
+    NSView *parent = webView.superview;
+    if (!parent) return nil;
+    _root = [[HWPassiveGlassView alloc] initWithFrame:[webView convertRect:webView.bounds toView:parent]];
+    _root.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _root.hidden = YES;
+    Class containerClass = NSClassFromString(@"NSGlassEffectContainerView");
+    if (containerClass) {
+        NSView *container = [[containerClass alloc] initWithFrame:_root.bounds];
+        container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        _content = [[HWFlippedView alloc] initWithFrame:container.bounds];
+        _content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [container setValue:_content forKey:@"contentView"];
+        [_root addSubview:container];
+    } else {
+        _content = _root;
+    }
+    [parent addSubview:_root positioned:NSWindowBelow relativeTo:webView];
+    return self;
+}
+
+- (void)updateTrack:(NSRect)track lens:(NSRect)lens destination:(NSString *)destination collapsed:(BOOL)collapsed {
+    if (NSIsEmptyRect(track)) {
+        self.root.hidden = YES;
+        self.destination = nil;
+        return;
+    }
+    BOOL opaque = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    if (!self.track || opaque != self.opaque) {
+        [self.track removeFromSuperview];
+        [self.selection removeFromSuperview];
+        self.opaque = opaque;
+        self.track = HWGlassMaterial(NO, opaque);
+        self.selection = HWGlassMaterial(YES, opaque);
+        self.selection.hidden = YES;
+        [self.content addSubview:self.track];
+        [self.content addSubview:self.selection];
+    }
+    self.root.hidden = NO;
+    self.track.frame = track;
+    HWSetGlassRadius(self.track, collapsed ? NSWidth(track) / 2.0 : 22);
+
+    NSColor *base = self.dark ? [NSColor colorWithWhite:0.12 alpha:1] : NSColor.windowBackgroundColor;
+    if ([self.track respondsToSelector:@selector(setTintColor:)]) {
+        [self.track setValue:(self.dark ? [base colorWithAlphaComponent:0.28] : nil) forKey:@"tintColor"];
+    } else if (opaque) {
+        self.track.layer.backgroundColor = base.CGColor;
+    }
+    NSColor *accent = [NSColor.controlAccentColor colorWithAlphaComponent:opaque ? 0.45 : 0.17];
+    if ([self.selection respondsToSelector:@selector(setTintColor:)]) {
+        [self.selection setValue:accent forKey:@"tintColor"];
+    } else {
+        self.selection.layer.backgroundColor = accent.CGColor;
+    }
+
+    if (NSIsEmptyRect(lens)) {
+        self.selection.hidden = YES;
+        self.destination = nil;
+        return;
+    }
+    BOOL moved = !self.selection.hidden && ![self.destination isEqualToString:destination];
+    BOOL rectChanged = self.selection.hidden || !NSEqualRects(self.selectionTarget, lens);
+    self.destination = destination;
+    self.selection.hidden = NO;
+    self.selectionTarget = lens;
+    HWSetGlassRadius(self.selection, NSHeight(lens) / 2.0);
+    if (!rectChanged) return;
+    if (moved && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+            context.duration = 0.30;
+            context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1.12 :0.36 :1.0];
+            self.selection.animator.frame = lens;
+        } completionHandler:nil];
+    } else {
+        self.selection.frame = lens;
+    }
+}
+
 @end
 
 @class HWDropdownController;
@@ -353,46 +490,57 @@ void hw_install_native_shell(void *windowPointer, void *webViewPointer) {
         [appMenu insertItem:update atIndex:MIN((NSInteger)2, appMenu.numberOfItems)];
     }
 
-    NSView *host = webView.superview;
-    if (!host) return;
-    NSRect frame = NSMakeRect(NSMinX(webView.frame), NSMinY(webView.frame), 280, NSHeight(webView.frame));
-    NSView *sidebar;
-    Class glassClass = NSClassFromString(@"NSGlassEffectView");
-    if (glassClass) {
-        NSView *glass = [[glassClass alloc] initWithFrame:frame];
-        [glass setValue:@0 forKey:@"style"]; // Regular glass; interactive behavior defaults to off.
-        sidebar = glass;
-    } else {
-        NSVisualEffectView *vibrancy = [[NSVisualEffectView alloc] initWithFrame:frame];
-        vibrancy.material = NSVisualEffectMaterialSidebar;
-        vibrancy.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-        vibrancy.state = NSVisualEffectStateFollowsWindowActiveState;
-        sidebar = vibrancy;
-    }
-    sidebar.autoresizingMask = NSViewHeightSizable;
-    [host addSubview:sidebar positioned:NSWindowBelow relativeTo:webView];
+    HWGlassSidebar *sidebar = [[HWGlassSidebar alloc] initWithWebView:webView];
     objc_setAssociatedObject(window, HWSidebarKey, sidebar, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-void hw_set_shell_state(void *windowPointer, double width, bool dark) {
+void hw_set_shell_state(void *windowPointer, bool dark) {
     NSWindow *window = (__bridge NSWindow *)windowPointer;
-    NSView *sidebar = objc_getAssociatedObject(window, HWSidebarKey);
-    if (!sidebar) return;
+    HWGlassSidebar *sidebar = objc_getAssociatedObject(window, HWSidebarKey);
     NSAppearance *appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     window.appearance = appearance;
-    sidebar.appearance = appearance;
+    sidebar.dark = dark;
+    sidebar.root.appearance = appearance;
     window.backgroundColor = dark
         ? [NSColor colorWithCalibratedRed:0.10 green:0.11 blue:0.14 alpha:1]
-        : [NSColor windowBackgroundColor];
-    if ([sidebar respondsToSelector:@selector(setTintColor:)]) {
-        NSColor *tint = dark
-            ? [NSColor colorWithCalibratedRed:0.10 green:0.11 blue:0.14 alpha:0.70]
-            : nil;
-        [sidebar setValue:tint forKey:@"tintColor"];
+        : NSColor.whiteColor;
+    if (!sidebar.root.hidden && sidebar.track) {
+        NSRect lens = sidebar.selection.hidden ? NSZeroRect : sidebar.selectionTarget;
+        BOOL collapsed = NSWidth(sidebar.track.frame) < 70;
+        [sidebar updateTrack:sidebar.track.frame lens:lens destination:sidebar.destination collapsed:collapsed];
     }
-    NSRect frame = sidebar.frame;
-    frame.size.width = MAX(0, MIN(width, 420));
-    sidebar.frame = frame;
+}
+
+static NSRect HWGlassRect(id value, NSRect viewport) {
+    if (![value isKindOfClass:NSDictionary.class]) return NSZeroRect;
+    NSDictionary *rect = value;
+    for (NSString *key in @[@"x", @"y", @"width", @"height"]) {
+        if (![rect[key] isKindOfClass:NSNumber.class] || !isfinite([rect[key] doubleValue])) return NSZeroRect;
+    }
+    CGFloat width = [rect[@"width"] doubleValue];
+    CGFloat height = [rect[@"height"] doubleValue];
+    if (width <= 0 || height <= 0) return NSZeroRect;
+    return NSIntersectionRect(viewport, NSMakeRect([rect[@"x"] doubleValue], [rect[@"y"] doubleValue], width, height));
+}
+
+bool hw_set_sidebar_glass(void *windowPointer, void *webViewPointer, const char *geometryPointer) {
+    NSWindow *window = (__bridge NSWindow *)windowPointer;
+    WKWebView *webView = (__bridge WKWebView *)webViewPointer;
+    HWGlassSidebar *sidebar = objc_getAssociatedObject(window, HWSidebarKey);
+    if (!sidebar || !webView.superview || !geometryPointer) return false;
+    NSData *data = [[NSString stringWithUTF8String:geometryPointer] dataUsingEncoding:NSUTF8StringEncoding];
+    id raw = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:nil];
+    if (![raw isKindOfClass:NSDictionary.class]) {
+        [sidebar updateTrack:NSZeroRect lens:NSZeroRect destination:nil collapsed:NO];
+        return false;
+    }
+    NSDictionary *geometry = raw;
+    sidebar.root.frame = [webView convertRect:webView.bounds toView:webView.superview];
+    NSRect track = HWGlassRect(geometry[@"track"], sidebar.root.bounds);
+    NSRect lens = HWGlassRect(geometry[@"lens"], track);
+    NSString *destination = [geometry[@"destination"] isKindOfClass:NSString.class] ? geometry[@"destination"] : nil;
+    [sidebar updateTrack:track lens:lens destination:destination collapsed:[geometry[@"collapsed"] boolValue]];
+    return !NSIsEmptyRect(track);
 }
 
 bool hw_show_dropdown(void *windowPointer, void *webViewPointer, const char *optionsPointer) {

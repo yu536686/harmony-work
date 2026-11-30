@@ -63,6 +63,23 @@ test("conversation keeps its last card above the measured composer", async () =>
   assert.match(css, /\.messages-area\s*\{[\s\S]*?padding-bottom:\s*max\([^;]*var\(--composer-clearance/);
 });
 
+test("Mac and Windows share conversation layout and live execution motion", async () => {
+  const [spatial, mac] = await Promise.all([
+    readProjectFile("src/themes/spatialStudio.css"),
+    readProjectFile("src/macos.css"),
+  ]);
+  const desktop = ':is([data-platform="windows"], [data-platform="macos"])';
+  for (const selector of [
+    ".spatial-composer-card", ".message-user", ".execution-timeline.is-running",
+    ".execution-ticker-item", ".execution-drawer-body", ".siri-fluid-orb-ring",
+  ]) {
+    assert.ok(spatial.includes(`${desktop} ${selector}`), `${selector} is desktop conversation UI`);
+  }
+  assert.ok(spatial.split("@media (prefers-reduced-motion: reduce)").at(-1).includes(`${desktop} .siri-fluid-orb-ring`));
+  assert.match(mac, /\[data-platform="macos"\] \.chat-layout\s*\{[\s\S]*?--spatial-font-display:\s*var\(--font\)/);
+  assert.match(spatial, /\[data-platform="windows"\] \.window-titlebar\.spatial-titlebar/);
+});
+
 test("browser and updater IPC remain available after attaching an additional webview", async () => {
   const [browser, updater, bootstrap, platform, mainWindow] = await Promise.all([
     readProjectFile("src-tauri/src/commands/workbench_browser.rs"),

@@ -185,8 +185,17 @@ fn output_text(output: &std::process::Output) -> String {
         .join("\n")
 }
 
+fn python_command() -> std::process::Command {
+    let mut cmd = crate::process::std_command("python");
+    if cfg!(target_os = "macos") {
+        // Offline Python and its wheels live in the signed app bundle.
+        cmd.arg("-B");
+    }
+    cmd
+}
+
 fn check_python_dependencies() -> Result<(), String> {
-    let output = crate::process::std_command("python")
+    let output = python_command()
         .arg("-c")
         .arg("import starlette, uvicorn, pydantic, cv2, numpy, imageio_ffmpeg")
         .output()
@@ -210,7 +219,7 @@ async fn ensure_python_dependencies(root: PathBuf) -> Result<(), String> {
         ));
     }
     tokio::task::spawn_blocking(move || {
-        let output = crate::process::std_command("python")
+        let output = python_command()
             .arg("-m")
             .arg("pip")
             .arg("install")
@@ -309,7 +318,7 @@ pub async fn start_service(app: Option<&tauri::AppHandle>) -> Result<HarmonyCutH
     }
     ensure_python_dependencies(root.clone()).await?;
 
-    let mut cmd = crate::process::std_command("python");
+    let mut cmd = python_command();
     cmd.arg(&server_py).current_dir(&root);
     cmd.spawn()
         .map_err(|e| format!("Failed to start Harmony Cut service with python: {e}"))?;

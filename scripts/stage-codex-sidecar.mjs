@@ -1,5 +1,5 @@
 import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 
@@ -19,20 +19,32 @@ export function codexTarget(platform = process.platform, arch = process.arch) {
   return target;
 }
 
+function codexPackageName(platform, suffix) {
+  return `@openai/${platform === "darwin" ? "harmony-" : ""}codex-${suffix}`;
+}
+
+export function pinnedCodexVersion(packageJson, platform, arch) {
+  if (platform !== "darwin") return packageJson.dependencies["@openai/codex-sdk"];
+  const [suffix] = codexTarget(platform, arch);
+  const name = codexPackageName(platform, suffix);
+  const match = packageJson.optionalDependencies?.[name]?.match(/^npm:@openai\/codex@(\d+\.\d+\.\d+)-(darwin-(?:arm64|x64))$/);
+  if (match?.[2] !== suffix) throw new Error(`Missing stable Codex pin for ${name}`);
+  return match[1];
+}
+
 export function codexSidecarPaths(platform = process.platform, arch = process.arch) {
   const [packageSuffix, targetTriple, binary] = codexTarget(platform, arch);
   return {
     source: resolve(
       root,
       "node_modules",
-      "@openai",
-      `codex-${packageSuffix}`,
+      codexPackageName(platform, packageSuffix),
       "vendor",
       targetTriple,
       "bin",
       binary,
     ),
-    destination: resolve(root, "src-tauri", "resources", "codex", ...(platform === "win32" ? ["bin"] : []), binary),
+    destination: resolve(root, "src-tauri", "resources", "codex", ...(["win32", "darwin"].includes(platform) ? ["bin"] : []), binary),
   };
 }
 
@@ -41,12 +53,12 @@ export async function stageCodexSidecar() {
   const packageJson = JSON.parse(
     await readFile(resolve(root, "package.json"), "utf8"),
   );
-  const pinnedVersion = packageJson.dependencies["@openai/codex-sdk"];
-  if (process.platform === "win32") {
-    const packageDir = process.env.HARMONY_CODEX_WINDOWS_PACKAGE_DIR
+  const pinnedVersion = pinnedCodexVersion(packageJson, process.platform, process.arch);
+  if (process.platform === "win32" || process.platform === "darwin") {
+    const packageDir = process.platform === "win32" && process.env.HARMONY_CODEX_WINDOWS_PACKAGE_DIR
       ? resolve(process.env.HARMONY_CODEX_WINDOWS_PACKAGE_DIR)
       : dirname(dirname(source));
-    await stageWindowsCodex(packageDir, dirname(dirname(destination)), pinnedVersion);
+    await stagePackagedCodex(packageDir, dirname(dirname(destination)), basename(destination), pinnedVersion);
     return;
   }
   await mkdir(dirname(destination), { recursive: true });
@@ -67,7 +79,7 @@ function checkVersion(executable, expected) {
   }
 }
 
-async function stageWindowsCodex(packageDir, destination, expected) {
+async function stagePackagedCodex(packageDir, destination, binary, expected) {
   const parent = dirname(destination);
   await mkdir(parent, { recursive: true });
   const staging = await mkdtemp(resolve(parent, ".codex-stage-"));
@@ -75,11 +87,13 @@ async function stageWindowsCodex(packageDir, destination, expected) {
     // Keep bin, codex-path, and codex-resources in their upstream relative layout.
     await readFile(resolve(packageDir, "codex-package.json"));
     await cp(packageDir, staging, { recursive: true });
-    checkVersion(resolve(staging, "bin", "codex.exe"), expected);
+    const executable = resolve(staging, "bin", binary);
+    if (process.platform !== "win32") await chmod(executable, 0o755);
+    checkVersion(executable, expected);
     await writeFile(resolve(staging, "VERSION"), `${expected}\n`, "utf8");
     await rm(destination, { force: true, recursive: true });
     await rename(staging, destination);
-    console.log(`Staged complete Windows Codex ${expected}: ${destination}`);
+    console.log(`Staged complete Codex ${expected}: ${destination}`);
   } finally {
     await rm(staging, { force: true, recursive: true });
   }

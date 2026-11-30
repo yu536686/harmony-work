@@ -502,12 +502,15 @@ mod tests {
     }
 
     #[test]
-    fn disables_native_search_only_for_windows_harmony_exec() {
+    fn disables_native_search_for_harmony_exec_on_windows_and_macos() {
         let mut options = options(CodexPermissionMode::Restricted);
         let override_value = "web_search=\"disabled\"".to_string();
         assert!(!build_exec_command(Path::new("codex"), &options).args.contains(&override_value));
         options.provider = "harmony".into();
-        assert_eq!(build_exec_command(Path::new("codex"), &options).args.contains(&override_value), cfg!(windows));
+        assert_eq!(
+            build_exec_command(Path::new("codex"), &options).args.contains(&override_value),
+            cfg!(any(windows, target_os = "macos")),
+        );
     }
 
     #[test]

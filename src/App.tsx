@@ -47,6 +47,7 @@ import Toaster from "./components/Toaster";
 import ConfirmDialog from "./components/ConfirmDialog";
 import { useMacNativeMenu } from "./components/ui/useMacNativeMenu";
 import { useAnimatedPresence } from "./hooks/useAnimatedPresence";
+import { useMacSidebarGlass } from "./navigation/macSidebarGlass";
 import "./theme.css";
 import "./App.css";
 import "./macos.css";
@@ -220,6 +221,7 @@ function AppContent() {
   // Suppress WebView2 / browser default context menu (Reload, Save As, Print, etc.)
   // everywhere except active editable text fields; custom React context menus still work.
   useEffect(() => {
+    if (!IS_WINDOWS) return;
     const suppressGenericContextMenu = (event: MouseEvent) => {
       if (event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : null;
@@ -251,6 +253,7 @@ function AppContent() {
   const [mobilePeerState, setMobilePeerState] = useState<"connecting" | "direct" | "fallback">("fallback");
   const [mobileBoundCount, setMobileBoundCount] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem("workbuddy.sidebarCollapsed") === "true");
+  const setGlassSidebar = useMacSidebarGlass(IS_MACOS && !IS_OVERLAY, isTauri());
 
   useLayoutEffect(() => {
     if (!HAS_MOBILE_BRIDGE) return;
@@ -433,12 +436,12 @@ function AppContent() {
   });
   useEffect(() => {
     if (IS_MACOS && isTauri()) {
-      void invoke("set_macos_shell_state", { width: sidebarCollapsed ? 64 : 280, dark: colorMode === "dark" });
+      void invoke("set_macos_shell_state", { dark: colorMode === "dark" });
     }
     if (IS_WINDOWS && isTauri()) {
       void invoke("set_windows_shell_state", { dark: colorMode === "dark" }).catch(() => {});
     }
-  }, [sidebarCollapsed, colorMode]);
+  }, [colorMode]);
   const [followsSystemColorMode, setFollowsSystemColorMode] = useState(
     () => IS_MACOS && localStorage.getItem('workbuddy-color-mode') === null,
   );
@@ -792,23 +795,30 @@ function AppContent() {
         : false);
 
     const isNewChat = item.action === "new-chat";
+    const current = item.activeRoutes.includes(activeTab);
     return (
       <Fragment key={item.id}>
         {isNewChat ? (
           <PortalButton
             metal={IS_WINDOWS}
-            className={`nav-item portal-lit spatial-new-chat-cta ${item.activeRoutes.includes(activeTab) ? "active" : ""}`}
+            className={`nav-item portal-lit spatial-new-chat-cta ${current ? "active" : ""}`}
             onClick={() => handleNavigationItemClick(item)}
             title={navigationLabel(item.label)}
+            aria-label={navigationLabel(item.label)}
+            aria-current={current ? "page" : undefined}
+            data-mac-nav-current={IS_MACOS && current ? item.id : undefined}
           >
             <span className="nav-icon"><Icon size={16} strokeWidth={1.9} /></span>
             <span className="nav-label">{navigationLabel(item.label)}</span>
           </PortalButton>
         ) : (
           <button
-            className={`nav-item portal-lit ${item.activeRoutes.includes(activeTab) ? "active" : ""}`}
+            className={`nav-item portal-lit ${current ? "active" : ""}`}
             onClick={() => handleNavigationItemClick(item)}
             title={navigationLabel(item.label)}
+            aria-label={navigationLabel(item.label)}
+            aria-current={current ? "page" : undefined}
+            data-mac-nav-current={IS_MACOS && current ? item.id : undefined}
             aria-expanded={item.children ? expanded : undefined}
           >
             <span className="nav-icon"><Icon size={16} strokeWidth={1.8} /></span>
@@ -891,7 +901,8 @@ function AppContent() {
 
   return renderDesktopShell(
     <div className={`app ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
-      <aside className="sidebar">
+      <aside className="sidebar" ref={IS_MACOS ? setGlassSidebar : undefined}>
+        {IS_MACOS && <><div className="mac-sidebar-track" aria-hidden="true" /><div className="mac-sidebar-lens" aria-hidden="true" /></>}
         <div className="sidebar-header">
           <div className="sidebar-brand">
             <BrandWordmark className="app-name" />
@@ -917,10 +928,12 @@ function AppContent() {
           </button>
         </div>
         <div className="sidebar-body">
-        <button type="button" className="sidebar-search" title="搜索与命令" aria-label="搜索与命令" onClick={() => setSearchOpen(true)}><Search size={16} /><span>搜索</span></button>
-        <nav className="sidebar-nav" aria-label="功能模块">
-          {WORKSPACE_NAVIGATION.work.map(renderNavigationItem)}
-        </nav>
+          <div className="sidebar-primary">
+            <button type="button" className="sidebar-search" title="搜索与命令" aria-label="搜索与命令" onClick={() => setSearchOpen(true)}><Search size={16} /><span>搜索</span></button>
+            <nav className="sidebar-nav" aria-label="功能模块">
+              {WORKSPACE_NAVIGATION.work.map(renderNavigationItem)}
+            </nav>
+          </div>
         <div ref={setChatSidebarHost} className="sidebar-conversations" aria-label={t("chat.projects")} />
         </div>
         <div className="sidebar-footer user-footer">

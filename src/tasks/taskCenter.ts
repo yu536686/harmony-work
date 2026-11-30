@@ -1,8 +1,9 @@
 import { schedulerApi, sessionsApi, type Session, type ScheduledTask } from "../services/tauri/chat";
+import { MEMORY_CONSOLIDATION_TASK_NAME } from "../services/tauri/config";
 import { loadHarvisTasks, type HarvisTask, type HarvisTaskKind } from "../services/tauri/creative";
 import { classifyMainChatSession, isInternalSession } from "../utils/session";
 
-export type TaskStatus = "queued" | "running" | "succeeded" | "partial" | "failed" | "cancelled" | "paused" | "scheduled" | "idle" | "unknown";
+export type TaskStatus = "queued" | "running" | "succeeded" | "no_change" | "partial" | "failed" | "cancelled" | "paused" | "scheduled" | "idle" | "unknown";
 export type TaskSource = "session" | "im" | "harvis" | "scheduler";
 export type TaskCenterTarget =
   | { type: "session"; sessionId: string; source: string; session?: Session; view: "conversation" | "artifacts" | "error"; artifactId?: string }
@@ -77,7 +78,8 @@ function statusOf(raw: string): TaskStatus {
   switch (raw.toLowerCase()) {
     case "pending": case "queued": case "submitting": case "submitted": return "queued";
     case "processing": case "running": case "archiving": return "running";
-    case "success": case "succeeded": case "completed": case "archived": case "no_change": return "succeeded";
+    case "success": case "succeeded": case "completed": case "archived": return "succeeded";
+    case "no_change": return "no_change";
     case "partial_success": return "partial";
     case "error": case "failed": case "expired": return "failed";
     case "cancelled": case "canceled": return "cancelled";
@@ -93,7 +95,13 @@ function timestamp(value?: string | number | null): number {
 }
 
 export function aggregateTasks(snapshot: TaskSnapshot, activity: SessionActivity = {}): TaskItem[] {
-  const sessions: TaskItem[] = snapshot.sessions.filter((session) => isNonMobileSession(session) && !isInternalSession(session)).map((session) => {
+  const consolidationSessions = new Set(snapshot.scheduled
+    .filter((task) => task.name === MEMORY_CONSOLIDATION_TASK_NAME)
+    .map((task) => `sched_${task.id}`));
+  const sessions: TaskItem[] = snapshot.sessions.filter((session) =>
+    isNonMobileSession(session) && !isInternalSession(session)
+    && !(session.source === "scheduled_task" && consolidationSessions.has(session.id))
+  ).map((session) => {
     const kind = session.source === "scheduled_task" ? "chat" : classifyMainChatSession(session);
     const signal = activity[session.id];
     const status = signal?.running ? "running" : signal?.outcome === "error" ? "failed" : signal?.outcome === "unread" ? "succeeded" : signal?.running === false && session.status === "running" ? "idle" : statusOf(session.status);

@@ -767,7 +767,7 @@
 
 /* ── 5. Codex Desktop (图1) Two-Tier Stacked Composer + Bottom Fade Scrim ─ */
 /* Smooth gradient mist hiding scrolled messages beneath & beside the floating composer */
-[data-platform="windows"] .chat-main:not(.is-draft)::after {
+:is([data-platform="windows"], [data-platform="macos"]) .chat-main:not(.is-draft)::after {
   content: "";
   position: absolute;
   left: 0;
@@ -786,7 +786,7 @@
   );
 }
 
-[data-platform="windows"] .input-area {
+:is([data-platform="windows"], [data-platform="macos"]) .input-area {
   width: min(calc(100% - 40px), 760px);
   padding: 0 !important;
   border: 0 !important;
@@ -800,13 +800,13 @@
   flex-direction: column;
 }
 
-[data-platform="windows"] .chat-main.is-draft .input-area {
+:is([data-platform="windows"], [data-platform="macos"]) .chat-main.is-draft .input-area {
   bottom: 42%;
   width: min(calc(100% - 40px), 740px);
   box-shadow: none !important;
 }
 
-[data-platform="windows"] .chat-main.is-draft .chat-draft-greeting {
+:is([data-platform="windows"], [data-platform="macos"]) .chat-main.is-draft .chat-draft-greeting {
   position: absolute;
   inset-inline: 0;
   bottom: calc(100% + 28px);
@@ -821,7 +821,7 @@
 }
 
 /* Upper tucked context tray (💻 此计算机 · 📁 选择项目) — exact 8px/8px vertical centering */
-[data-platform="windows"] .spatial-composer-tray {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-tray {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -835,7 +835,7 @@
   backdrop-filter: blur(14px);
 }
 
-[data-platform="windows"] .spatial-composer-tray-left {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-tray-left {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -843,7 +843,7 @@
   flex: 1;
 }
 
-[data-platform="windows"] .spatial-machine-badge {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-machine-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -856,12 +856,12 @@
   flex-shrink: 0;
 }
 
-[data-platform="windows"] .spatial-machine-badge > svg {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-machine-badge > svg {
   display: block;
   flex-shrink: 0;
 }
 
-[data-platform="windows"] .spatial-composer-tray .composer-selector.workspace-selector button {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-tray .composer-selector.workspace-selector button {
   height: 24px;
   min-height: 24px !important;
   min-width: 0 !important;
@@ -880,13 +880,13 @@
   gap: 5px;
 }
 
-[data-platform="windows"] .spatial-composer-tray .composer-selector.workspace-selector button:hover {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-tray .composer-selector.workspace-selector button:hover {
   background: var(--spatial-violet-soft);
   color: var(--spatial-violet);
 }
 
 /* Lower elevated main composer capsule */
-[data-platform="windows"] .spatial-composer-card {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card {
   position: relative;
   z-index: 2;
   border-radius: 22px;
@@ -898,7 +898,7 @@
   transition: border-color 200ms ease, box-shadow 220ms var(--spatial-ease-out);
 }
 
-[data-platform="windows"] .spatial-composer-card:focus-within {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card:focus-within {
   border-color: var(--spatial-border-strong);
   box-shadow:
     0 18px 46px rgba(118, 84, 232, 0.14),
@@ -906,12 +906,12 @@
     inset 0 1px 0 var(--spatial-specular);
 }
 
-[data-platform="windows"] .input-area.drag-over .spatial-composer-card {
+:is([data-platform="windows"], [data-platform="macos"]) .input-area.drag-over .spatial-composer-card {
   border-color: var(--spatial-violet);
   box-shadow: 0 0 0 4px var(--spatial-violet-soft);
 }
 
-[data-platform="windows"] .spatial-composer-card .chat-input {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .chat-input {
   font-family: var(--spatial-font-body);
   font-size: 14.5px;
   line-height: 1.65;
@@ -924,18 +924,18 @@
   padding: 8px 10px 6px 12px !important;
 }
 
-[data-platform="windows"] .spatial-composer-card .chat-input:focus,
-[data-platform="windows"] .spatial-composer-card .chat-input:focus-visible {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .chat-input:focus,
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .chat-input:focus-visible {
   outline: none !important;
   box-shadow: none !important;
   border: 0 !important;
 }
 
-[data-platform="windows"] .spatial-composer-card .chat-input::placeholder {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .chat-input::placeholder {
   color: var(--spatial-ink-3);
 }
 
-[data-platform="windows"] .spatial-composer-card .input-actions {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .input-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -945,20 +945,20 @@
   border-top: 0;
 }
 
-[data-platform="windows"] .spatial-composer-left,
-[data-platform="windows"] .spatial-composer-right {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-left,
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-right {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
 
-[data-platform="windows"] .spatial-composer-left {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-left {
   flex: 1;
 }
 
 /* Minimal borderless controls inside Codex-style composer */
-[data-platform="windows"] .spatial-composer-card .btn-icon {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .btn-icon {
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -968,12 +968,12 @@
   transition: background 150ms ease, color 150ms ease, transform 150ms var(--spatial-ease-out);
 }
 
-[data-platform="windows"] .spatial-composer-card .btn-icon:hover:not(:disabled) {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .btn-icon:hover:not(:disabled) {
   background: var(--spatial-violet-soft);
   color: var(--spatial-violet);
 }
 
-[data-platform="windows"] .spatial-composer-card .composer-selector button {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .composer-selector button {
   height: 30px;
   min-height: 30px !important;
   min-width: 0 !important;
@@ -992,8 +992,8 @@
   gap: 6px;
 }
 
-[data-platform="windows"] .spatial-composer-card .composer-selector .app-dropdown-trigger-icon,
-[data-platform="windows"] .spatial-composer-tray .composer-selector .app-dropdown-trigger-icon {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .composer-selector .app-dropdown-trigger-icon,
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-tray .composer-selector .app-dropdown-trigger-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1001,26 +1001,26 @@
   margin: 0;
 }
 
-[data-platform="windows"] .spatial-composer-card .composer-selector .app-dropdown-trigger-icon > svg,
-[data-platform="windows"] .spatial-composer-tray .composer-selector .app-dropdown-trigger-icon > svg {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .composer-selector .app-dropdown-trigger-icon > svg,
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-tray .composer-selector .app-dropdown-trigger-icon > svg {
   display: block;
 }
 
-[data-platform="windows"] .spatial-composer-card .composer-selector .app-dropdown-trigger-label,
-[data-platform="windows"] .spatial-composer-tray .composer-selector .app-dropdown-trigger-label {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .composer-selector .app-dropdown-trigger-label,
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-tray .composer-selector .app-dropdown-trigger-label {
   display: inline-flex;
   align-items: center;
   line-height: 1.2;
   padding: 0;
 }
 
-[data-platform="windows"] .spatial-composer-card .composer-selector button:hover {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .composer-selector button:hover {
   background-color: var(--spatial-violet-soft);
   color: var(--spatial-violet);
 }
 
 /* Circular Fluid Violet Send / Stop Button (Codex Desktop signature) */
-[data-platform="windows"] .spatial-composer-card .chat-send-button.spatial-send-circle {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .chat-send-button.spatial-send-circle {
   width: 34px !important;
   height: 34px !important;
   min-width: 34px !important;
@@ -1036,17 +1036,17 @@
   transition: transform 160ms var(--spatial-ease-spring), box-shadow 160ms ease, opacity 160ms ease;
 }
 
-[data-platform="windows"] .spatial-composer-card .chat-send-button.spatial-send-circle:hover:not(:disabled) {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .chat-send-button.spatial-send-circle:hover:not(:disabled) {
   transform: scale(1.06);
   box-shadow: 0 8px 24px rgba(118, 84, 232, 0.46) !important;
 }
 
-[data-platform="windows"] .spatial-composer-card .chat-send-button.spatial-send-circle:disabled {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .chat-send-button.spatial-send-circle:disabled {
   opacity: 0.38;
   box-shadow: none !important;
 }
 
-[data-platform="windows"] .spatial-composer-card .spatial-stop-circle {
+:is([data-platform="windows"], [data-platform="macos"]) .spatial-composer-card .spatial-stop-circle {
   width: 34px !important;
   height: 34px !important;
   min-width: 34px !important;
@@ -1058,7 +1058,7 @@
 }
 
 /* Airy Translucent Quick Launch Pills beneath Draft Composer */
-[data-platform="windows"] .atelier-launchpad {
+:is([data-platform="windows"], [data-platform="macos"]) .atelier-launchpad {
   position: absolute;
   top: calc(100% + 16px);
   inset-inline: 0;
@@ -1073,7 +1073,7 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-[data-platform="windows"] .atelier-launch-card {
+:is([data-platform="windows"], [data-platform="macos"]) .atelier-launch-card {
   display: flex;
   align-items: center;
   gap: 11px;
@@ -1089,14 +1089,14 @@
   transition: transform 180ms var(--spatial-ease-out), border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
 }
 
-[data-platform="windows"] .atelier-launch-card:hover {
+:is([data-platform="windows"], [data-platform="macos"]) .atelier-launch-card:hover {
   transform: translateY(-1px);
   border-color: var(--spatial-border-strong);
   background: var(--spatial-glass-strong);
   box-shadow: 0 10px 26px rgba(118, 84, 232, 0.12), 0 0 0 1px var(--spatial-violet-soft);
 }
 
-[data-platform="windows"] .atelier-launch-icon {
+:is([data-platform="windows"], [data-platform="macos"]) .atelier-launch-icon {
   width: 30px;
   height: 30px;
   border-radius: 9px;
@@ -1107,7 +1107,7 @@
   color: var(--spatial-violet);
 }
 
-[data-platform="windows"] .atelier-launch-body {
+:is([data-platform="windows"], [data-platform="macos"]) .atelier-launch-body {
   min-width: 0;
   flex: 1;
   display: flex;
@@ -1115,17 +1115,17 @@
   gap: 2px;
 }
 
-[data-platform="windows"] .atelier-launch-tag {
+:is([data-platform="windows"], [data-platform="macos"]) .atelier-launch-tag {
   display: none;
 }
 
-[data-platform="windows"] .atelier-launch-title {
+:is([data-platform="windows"], [data-platform="macos"]) .atelier-launch-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--spatial-ink-1);
 }
 
-[data-platform="windows"] .atelier-launch-desc {
+:is([data-platform="windows"], [data-platform="macos"]) .atelier-launch-desc {
   font-size: 11.5px;
   line-height: 1.4;
   color: var(--spatial-ink-3);
@@ -1134,42 +1134,42 @@
   text-overflow: ellipsis;
 }
 
-[data-platform="windows"] .atelier-launch-arrow {
+:is([data-platform="windows"], [data-platform="macos"]) .atelier-launch-arrow {
   color: var(--spatial-ink-3);
   flex-shrink: 0;
   transition: transform 180ms var(--spatial-ease-out), color 180ms ease;
 }
 
-[data-platform="windows"] .atelier-launch-card:hover .atelier-launch-arrow {
+:is([data-platform="windows"], [data-platform="macos"]) .atelier-launch-card:hover .atelier-launch-arrow {
   transform: translateX(3px);
   color: var(--spatial-violet);
 }
 
 @media (max-height: 700px) {
-  [data-platform="windows"] .chat-main.is-draft .input-area { bottom: 32%; }
-  [data-platform="windows"] .atelier-launch-desc { display: none; }
+  :is([data-platform="windows"], [data-platform="macos"]) .chat-main.is-draft .input-area { bottom: 32%; }
+  :is([data-platform="windows"], [data-platform="macos"]) .atelier-launch-desc { display: none; }
 }
 
 @media (max-height: 580px) {
-  [data-platform="windows"] .atelier-launchpad { display: none; }
+  :is([data-platform="windows"], [data-platform="macos"]) .atelier-launchpad { display: none; }
 }
 
 @media (max-width: 820px) {
-  [data-platform="windows"] .atelier-launchpad { grid-template-columns: 1fr; }
+  :is([data-platform="windows"], [data-platform="macos"]) .atelier-launchpad { grid-template-columns: 1fr; }
 }
 
 /* ── 6. BUG FIX #1: Clean Single-Layer Messages (Zero Nested Bubbles) ───── */
-[data-platform="windows"] .messages-area {
+:is([data-platform="windows"], [data-platform="macos"]) .messages-area {
   padding-inline: max(28px, calc(50% - 400px));
   padding-bottom: max(210px, calc(var(--composer-clearance, 160px) + 46px));
   gap: 22px;
 }
 
-[data-platform="windows"] .message {
+:is([data-platform="windows"], [data-platform="macos"]) .message {
   flex: 0 0 auto;
 }
 
-[data-platform="windows"] .message-user {
+:is([data-platform="windows"], [data-platform="macos"]) .message-user {
   align-self: flex-end;
   max-width: min(78%, 620px);
   background: transparent !important;
@@ -1185,7 +1185,7 @@
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-[data-platform="windows"] .message-assistant {
+:is([data-platform="windows"], [data-platform="macos"]) .message-assistant {
   max-width: 100%;
   width: 100%;
   background: transparent !important;
@@ -1200,11 +1200,11 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-[data-platform="windows"] .message-user .message-role {
+:is([data-platform="windows"], [data-platform="macos"]) .message-user .message-role {
   display: none;
 }
 
-[data-platform="windows"] .message-user .message-content {
+:is([data-platform="windows"], [data-platform="macos"]) .message-user .message-content {
   width: fit-content;
   max-width: 100%;
   padding: 11px 16px;
@@ -1218,7 +1218,7 @@
 }
 
 /* Assistant message: completely borderless pure editorial canvas */
-[data-platform="windows"] .message-assistant {
+:is([data-platform="windows"], [data-platform="macos"]) .message-assistant {
   max-width: 100%;
   width: 100%;
   background: transparent !important;
@@ -1228,7 +1228,7 @@
   overflow: visible !important;
 }
 
-[data-platform="windows"] .message-assistant .message-role {
+:is([data-platform="windows"], [data-platform="macos"]) .message-assistant .message-role {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -1239,7 +1239,7 @@
   color: var(--spatial-violet);
 }
 
-[data-platform="windows"] .message-assistant .message-role::before {
+:is([data-platform="windows"], [data-platform="macos"]) .message-assistant .message-role::before {
   content: "";
   width: 7px;
   height: 7px;
@@ -1248,7 +1248,7 @@
   box-shadow: 0 0 8px var(--spatial-violet-glow);
 }
 
-[data-platform="windows"] .message-assistant .message-content {
+:is([data-platform="windows"], [data-platform="macos"]) .message-assistant .message-content {
   background: transparent !important;
   border: 0 !important;
   border-radius: 0 !important;
@@ -1260,14 +1260,14 @@
   color: var(--spatial-ink-1);
 }
 
-[data-platform="windows"] .message-content pre {
+:is([data-platform="windows"], [data-platform="macos"]) .message-content pre {
   border-radius: 12px;
   border: 1px solid var(--spatial-border-subtle);
   background: var(--spatial-surface-2);
   font-family: var(--spatial-font-mono);
 }
 
-[data-platform="windows"] .message-content blockquote {
+:is([data-platform="windows"], [data-platform="macos"]) .message-content blockquote {
   border-left: 2px solid var(--spatial-violet);
   background: var(--spatial-violet-soft);
   padding: 10px 14px;
@@ -1275,7 +1275,7 @@
   color: var(--spatial-ink-2);
 }
 
-[data-platform="windows"] .message-content table {
+:is([data-platform="windows"], [data-platform="macos"]) .message-content table {
   border-collapse: separate;
   border-spacing: 0;
   border: 1px solid var(--spatial-border-subtle);
@@ -1284,7 +1284,7 @@
   background: var(--spatial-surface-1);
 }
 
-[data-platform="windows"] .message-content th {
+:is([data-platform="windows"], [data-platform="macos"]) .message-content th {
   background: var(--spatial-surface-2);
   color: var(--spatial-violet);
   font-weight: 600;
@@ -1292,7 +1292,7 @@
 }
 
 /* Clean Artifact Deliverable Cards */
-[data-platform="windows"] .message-artifact-links {
+:is([data-platform="windows"], [data-platform="macos"]) .message-artifact-links {
   margin-top: 14px;
   padding: 10px 12px;
   border-radius: 14px;
@@ -1301,14 +1301,14 @@
   box-shadow: var(--spatial-shadow-card);
 }
 
-[data-platform="windows"] .message-artifact-link {
+:is([data-platform="windows"], [data-platform="macos"]) .message-artifact-link {
   border-radius: 10px;
   border: 1px solid var(--spatial-border-subtle);
   background: var(--spatial-surface-1);
   transition: transform 150ms var(--spatial-ease-out), border-color 150ms ease, box-shadow 150ms ease;
 }
 
-[data-platform="windows"] .message-artifact-link:hover {
+:is([data-platform="windows"], [data-platform="macos"]) .message-artifact-link:hover {
   transform: translateY(-1px);
   border-color: var(--spatial-border-strong);
   box-shadow: 0 6px 18px rgba(118, 84, 232, 0.12);
@@ -1335,7 +1335,7 @@
   to { opacity: 1; transform: translateY(0); filter: blur(0); }
 }
 
-[data-platform="windows"] .execution-timeline {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-timeline {
   flex: 0 0 auto !important;
   flex-shrink: 0 !important;
   height: auto !important;
@@ -1353,8 +1353,8 @@
 }
 
 /* Continuous 360° portal fluid-violet light ring wrapping all 4 edges while running */
-[data-platform="windows"] .execution-timeline.is-running,
-[data-platform="windows"] .execution-timeline.is-awaiting_approval {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-timeline.is-running,
+:is([data-platform="windows"], [data-platform="macos"]) .execution-timeline.is-awaiting_approval {
   background: conic-gradient(
     from var(--spatial-fluid-angle),
     rgba(118, 84, 232, 0.16) 0deg,
@@ -1371,8 +1371,8 @@
   box-shadow: 0 8px 28px rgba(124, 92, 255, 0.18), 0 0 18px rgba(167, 139, 250, 0.2);
 }
 
-[data-platform="windows"] .execution-timeline.is-running::after,
-[data-platform="windows"] .execution-timeline.is-awaiting_approval::after {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-timeline.is-running::after,
+:is([data-platform="windows"], [data-platform="macos"]) .execution-timeline.is-awaiting_approval::after {
   content: "";
   position: absolute;
   inset: -4px;
@@ -1393,25 +1393,25 @@
   animation: spatial-fluid-orbit 3.6s linear infinite;
 }
 
-[data-platform="windows"] .execution-timeline-surface {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-timeline-surface {
   border-radius: 14.5px;
   background: var(--spatial-glass-strong);
   backdrop-filter: blur(18px);
   padding: 8px 12px;
 }
 
-[data-platform="windows"] .execution-timeline.is-completed:not(.is-expanded) {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-timeline.is-completed:not(.is-expanded) {
   width: fit-content;
   max-width: 100%;
   border-radius: 999px;
 }
 
-[data-platform="windows"] .execution-timeline.is-completed:not(.is-expanded) .execution-timeline-surface {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-timeline.is-completed:not(.is-expanded) .execution-timeline-surface {
   border-radius: 999px;
   padding: 5px 12px;
 }
 
-[data-platform="windows"] .execution-ticker-bar {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-ticker-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1419,14 +1419,14 @@
   min-height: 30px;
 }
 
-[data-platform="windows"] .execution-ticker-viewport {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-ticker-viewport {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   padding: 2px 0;
 }
 
-[data-platform="windows"] .execution-ticker-item {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-ticker-item {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -1434,7 +1434,7 @@
   animation: spatial-ticker-roll-in 260ms var(--spatial-ease-spring) both;
 }
 
-[data-platform="windows"] .execution-ticker-copy {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-ticker-copy {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -1442,14 +1442,14 @@
   flex: 1;
 }
 
-[data-platform="windows"] .execution-ticker-copy strong {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-ticker-copy strong {
   flex: 0 0 auto;
   font-size: 13px;
   font-weight: 600;
   color: var(--spatial-ink-1);
 }
 
-[data-platform="windows"] .execution-ticker-copy span {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-ticker-copy span {
   min-width: 0;
   font-size: 12px;
   color: var(--spatial-ink-3);
@@ -1458,14 +1458,14 @@
   white-space: nowrap;
 }
 
-[data-platform="windows"] .execution-ticker-actions {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-ticker-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
 }
 
-[data-platform="windows"] .execution-hud-counter {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-hud-counter {
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--spatial-violet-soft);
@@ -1477,7 +1477,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-[data-platform="windows"] .execution-expand-btn {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-expand-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1493,21 +1493,21 @@
   transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 
-[data-platform="windows"] .execution-expand-btn:hover {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-expand-btn:hover {
   border-color: var(--spatial-border-strong);
   background: var(--spatial-violet-soft);
   color: var(--spatial-violet);
 }
 
-[data-platform="windows"] .execution-expand-chevron {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-expand-chevron {
   transition: transform 220ms var(--spatial-ease-spring);
 }
 
-[data-platform="windows"] .execution-expand-chevron.is-open {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-expand-chevron.is-open {
   transform: rotate(180deg);
 }
 
-[data-platform="windows"] .execution-drawer-body {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-drawer-body {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--spatial-border-subtle);
@@ -1519,26 +1519,26 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-[data-platform="windows"] .execution-steps {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-steps {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-[data-platform="windows"] .execution-step-toggle,
-[data-platform="windows"] .execution-reasoning-toggle {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-step-toggle,
+:is([data-platform="windows"], [data-platform="macos"]) .execution-reasoning-toggle {
   min-height: 30px;
   border-radius: 9px;
   padding: 5px 8px;
   color: var(--spatial-ink-1);
 }
 
-[data-platform="windows"] .execution-step-toggle:hover,
-[data-platform="windows"] .execution-reasoning-toggle:hover {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-step-toggle:hover,
+:is([data-platform="windows"], [data-platform="macos"]) .execution-reasoning-toggle:hover {
   background: var(--spatial-violet-soft);
 }
 
-[data-platform="windows"] .execution-step-detail pre {
+:is([data-platform="windows"], [data-platform="macos"]) .execution-step-detail pre {
   border-radius: 10px;
   border: 1px solid var(--spatial-border-subtle);
   background: var(--spatial-surface-1);
@@ -1546,7 +1546,7 @@
 }
 
 /* ── 7b. New Siri AI Style Fluid Violet Light Orb — zero square halo clip ─ */
-[data-platform="windows"] .siri-fluid-orb-wrap {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-wrap {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1557,11 +1557,11 @@
   animation: spatial-hud-enter 220ms var(--spatial-ease-spring) both;
 }
 
-[data-platform="windows"] .siri-fluid-orb-wrap.is-sm {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-wrap.is-sm {
   margin-top: 4px;
 }
 
-[data-platform="windows"] .siri-fluid-orb {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -1573,13 +1573,13 @@
   flex-shrink: 0;
 }
 
-[data-platform="windows"] .siri-fluid-orb-wrap.is-md .siri-fluid-orb {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-wrap.is-md .siri-fluid-orb {
   width: 40px;
   height: 40px;
 }
 
 /* Soft circular bloom strictly fading to 0% before container edge — never square-clipped */
-[data-platform="windows"] .siri-fluid-orb-halo {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-halo {
   position: absolute;
   inset: 0;
   border-radius: 50%;
@@ -1592,7 +1592,7 @@
   animation: siri-orb-breathe 2.2s ease-in-out infinite;
 }
 
-[data-platform="windows"] .siri-fluid-orb-ring {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-ring {
   position: absolute;
   inset: 7px;
   border-radius: 50%;
@@ -1609,7 +1609,7 @@
   box-shadow: inset 0 0 5px rgba(255, 255, 255, 0.62);
 }
 
-[data-platform="windows"] .siri-fluid-orb-lobe {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-lobe {
   position: absolute;
   inset: 9px;
   border-radius: 44% 56% 52% 48% / 48% 42% 58% 52%;
@@ -1617,17 +1617,17 @@
   filter: blur(1px);
 }
 
-[data-platform="windows"] .siri-fluid-orb-lobe.is-a {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-lobe.is-a {
   background: radial-gradient(circle at 30% 30%, #e9d5ff, #7c3aed 65%, transparent);
   animation: siri-orb-spin 3.2s linear infinite;
 }
 
-[data-platform="windows"] .siri-fluid-orb-lobe.is-b {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-lobe.is-b {
   background: radial-gradient(circle at 70% 65%, #7dd3fc, #a855f7 68%, transparent);
   animation: siri-orb-spin-rev 2.6s linear infinite;
 }
 
-[data-platform="windows"] .siri-fluid-orb-core {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-core {
   position: absolute;
   inset: 11px;
   border-radius: 50%;
@@ -1635,7 +1635,7 @@
   animation: siri-orb-breathe 1.8s ease-in-out infinite reverse;
 }
 
-[data-platform="windows"] .siri-fluid-orb-label {
+:is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-label {
   font-size: 13px;
   font-weight: 500;
   background: linear-gradient(90deg, var(--spatial-violet), #a855f7, var(--spatial-ink-2));
@@ -2393,18 +2393,19 @@
 @media (prefers-reduced-motion: reduce) {
   [data-platform="windows"] .main-content::before,
   [data-platform="windows"] .spatial-pulse-dot,
-  [data-platform="windows"] .execution-timeline,
-  [data-platform="windows"] .execution-timeline::after,
-  [data-platform="windows"] .execution-ticker-item,
-  [data-platform="windows"] .execution-drawer-body,
-  [data-platform="windows"] .siri-fluid-orb-halo,
-  [data-platform="windows"] .siri-fluid-orb-ring,
-  [data-platform="windows"] .siri-fluid-orb-lobe,
-  [data-platform="windows"] .siri-fluid-orb-core,
-  [data-platform="windows"] .siri-fluid-orb-label,
-  [data-platform="windows"] .atelier-launchpad,
-  [data-platform="windows"] .message-user,
-  [data-platform="windows"] .message-assistant,
+  :is([data-platform="windows"], [data-platform="macos"]) .execution-timeline,
+  :is([data-platform="windows"], [data-platform="macos"]) .execution-timeline::after,
+  :is([data-platform="windows"], [data-platform="macos"]) .execution-ticker-item,
+  :is([data-platform="windows"], [data-platform="macos"]) .execution-drawer-body,
+  :is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-wrap,
+  :is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-halo,
+  :is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-ring,
+  :is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-lobe,
+  :is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-core,
+  :is([data-platform="windows"], [data-platform="macos"]) .siri-fluid-orb-label,
+  :is([data-platform="windows"], [data-platform="macos"]) .atelier-launchpad,
+  :is([data-platform="windows"], [data-platform="macos"]) .message-user,
+  :is([data-platform="windows"], [data-platform="macos"]) .message-assistant,
   [data-platform="windows"] .app-dropdown-panel,
   [data-platform="windows"] .user-menu,
   [data-platform="windows"] .model-usage-popover,

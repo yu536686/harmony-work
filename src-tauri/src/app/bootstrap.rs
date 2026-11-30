@@ -522,7 +522,7 @@ fn run_impl() {
                 scheduler.start().await?;
                 store::AppState::new_sync(&app_handle, scheduler)
             })?;
-            {
+            if app_handle.config().identifier != "com.harmony.work-macos-preview" {
                 let workspace_root = tauri::async_runtime::block_on(async {
                     state.settings.lock().await.workspace_root.clone()
                 });
@@ -1287,10 +1287,6 @@ fn run_impl() {
                     .ok()
                     .as_deref()
                     == Some("1")
-                    || std::env::var("WORKBUDDY_RUN_COLLAB_TRIAL")
-                        .ok()
-                        .as_deref()
-                        == Some("1")
                 {
                     if let Some(main) = super::main_window::get(&app_handle) {
                         let _ = main.hide();
@@ -1299,8 +1295,6 @@ fn run_impl() {
 
                 let mut startup_headless_state = state.clone();
                 startup_headless_state.app_handle = app_handle.clone();
-                let mut startup_trial_state = state.clone();
-                startup_trial_state.app_handle = app_handle.clone();
 
                 if let Some(prompt) = runtime_env("WORKBUDDY_HEADLESS_PROMPT") {
                     if !prompt.trim().is_empty() {
@@ -1354,44 +1348,6 @@ fn run_impl() {
                     }
                 }
 
-                if std::env::var("WORKBUDDY_RUN_COLLAB_TRIAL")
-                    .ok()
-                    .as_deref()
-                    == Some("1")
-                {
-                    let state_ref = startup_trial_state;
-                    let app_for_trial = app_handle.clone();
-                    let exit_after_trial =
-                        std::env::var("WORKBUDDY_EXIT_AFTER_COLLAB_TRIAL")
-                            .ok()
-                            .as_deref()
-                            == Some("1");
-                    tauri::async_runtime::spawn(async move {
-                        tracing::info!("Startup hook: running real collaboration trial");
-                        match crate::commands::chat::collab_trial::run_collaboration_trial_with_state(
-                            app_for_trial.clone(),
-                            &state_ref,
-                        )
-                        .await
-                        {
-                            Ok(status) => {
-                                tracing::info!(
-                                    "Startup hook: collaboration trial completed, completed={}, pool_id={}, steps={}",
-                                    status.completed,
-                                    status.pool_id,
-                                    status.steps.len()
-                                );
-                            }
-                            Err(e) => {
-                                tracing::error!("Startup hook: collaboration trial failed: {}", e)
-                            }
-                        }
-                        if exit_after_trial {
-                            tracing::info!("Startup hook: exiting after collaboration trial");
-                            app_for_trial.exit(0);
-                        }
-                    });
-                }
             }
 
             crate::updater::setup(app.handle());
@@ -1434,6 +1390,7 @@ fn run_impl() {
             open_path,
             crate::windows_native_shell::set_windows_shell_state,
             crate::mac_native_shell::set_macos_shell_state,
+            crate::mac_native_shell::set_macos_sidebar_glass,
             crate::mac_native_shell::show_macos_dropdown,
             crate::mac_native_shell::close_macos_dropdown,
             crate::mac_native_shell::update_macos_dropdown,
@@ -1791,7 +1748,7 @@ mod tests {
             &binding.session_id,
             &binding.channel,
             "fallback-user",
-            Some(json!({ "context_token": "fallback" })),
+            None,
         )
         .await;
 
@@ -1800,5 +1757,17 @@ mod tests {
             routing_state.expect("routing state")["context_token"],
             "ctx-1"
         );
+
+        let inbound_route = Some(json!({ "context_token": "inbound" }));
+        let (recipient, routing_state) = resolve_im_outbound_route(
+            &db,
+            &binding.session_id,
+            &binding.channel,
+            "inbound-user",
+            inbound_route.clone(),
+        )
+        .await;
+        assert_eq!(recipient, "inbound-user");
+        assert_eq!(routing_state, inbound_route);
     }
 }

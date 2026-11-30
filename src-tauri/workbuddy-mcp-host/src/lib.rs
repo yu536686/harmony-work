@@ -17,7 +17,7 @@ mod mobile_share;
 mod office;
 mod process;
 mod skills;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod web_search;
 #[path = "../../src/store/vector.rs"]
 mod vector;
@@ -214,11 +214,11 @@ fn tool_definitions(context: &HostContext) -> Vec<Value> {
     tools.extend(harvis::tool_definitions());
     tools.extend(im::tool_definitions());
     tools.extend(skills::tool_definitions());
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "macos", test))]
     if web_search::enabled(context) {
         tools.push(web_search::tool_definition());
     }
-    #[cfg(not(any(windows, test)))]
+    #[cfg(not(any(windows, target_os = "macos", test)))]
     let _ = context;
     // Codex can cache this catalog before a mobile task injects its capability.
     // Keep discovery stable; call_tool still gates execution to the active task.
@@ -349,7 +349,7 @@ async fn call_tool(context: &HostContext, params: &Value) -> Result<Value> {
         _ if harvis::handles(name) => harvis::call(context, name, arguments).await,
         _ if im::handles(name) => im::call(context, name, arguments).await,
         _ if skills::handles(name) => skills::call(context, name, arguments).await,
-        #[cfg(any(windows, test))]
+        #[cfg(any(windows, target_os = "macos", test))]
         web_search::TOOL_NAME => web_search::call(context, arguments).await,
         ask_user::TOOL_NAME => ask_user::call(context, arguments).await,
         "update_task_plan" => {

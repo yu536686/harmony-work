@@ -48,7 +48,7 @@ fn builtin_tool_catalog() -> Vec<BuiltinToolInfo> {
         },
         BuiltinToolInfo {
             name: "web_search".into(),
-            description: if cfg!(windows) {
+            description: if cfg!(any(windows, target_os = "macos")) {
                 "通过 Harmony 网关检索公开网页，返回带来源的摘要；使用当前账户的 Harmony API 额度"
             } else {
                 "搜索互联网，获取最新信息"

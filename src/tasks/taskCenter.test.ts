@@ -11,6 +11,18 @@ const snapshot = (): TaskSnapshot => ({ sessions: [session("1"), session("im", "
 describe("Task Center real source aggregation", () => {
   beforeEach(() => { localStorage.clear(); localStorage.setItem("workbuddy.marketingUser", JSON.stringify({ id: "test-owner" })); vi.mocked(invoke).mockReset(); });
 
+  it("keeps one memory consolidation row with an honest no-change state and a link to its run", () => {
+    const data = snapshot();
+    data.scheduled = [{ ...scheduled, name: "Memory Consolidation", last_run_status: "no_change" }];
+    data.sessions.push(session("sched_1", "scheduled_task"));
+    const tasks = aggregateTasks(data);
+    expect(tasks.some((task) => task.id === "session:sched_1")).toBe(false);
+    expect(tasks.find((task) => task.id === "scheduler:1")).toMatchObject({
+      status: "no_change",
+      results: [{ target: { sessionId: "sched_1" } }],
+    });
+  });
+
   it("aggregates all real domains with stable namespaced identities, truthful states and source targets", () => {
     const tasks = aggregateTasks(snapshot());
     expect(tasks).toHaveLength(5);

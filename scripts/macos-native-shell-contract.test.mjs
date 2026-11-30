@@ -56,3 +56,30 @@ test("macOS sidebar and toolbar actions reuse React navigation", async () => {
   assert.match(css, /prefers-reduced-motion/);
   assert.doesNotMatch(config, /"windowEffects"/);
 });
+
+test("Mac navigation uses a persistent native glass track and selection while the generic menu filter stays on Windows", async () => {
+  const [app, bridge, native, hook] = await Promise.all([
+    source("src/App.tsx"),
+    source("src-tauri/src/mac_native_shell.rs"),
+    source("src-tauri/native/HWNativeShell.m"),
+    source("src/navigation/macSidebarGlass.ts"),
+  ]);
+  assert.match(app, /if \(!IS_WINDOWS\) return;\s+const suppressGenericContextMenu/);
+  assert.match(app, /data-mac-nav-current/);
+  assert.match(hook, /invoke<boolean>\("set_macos_sidebar_glass"/);
+  assert.match(bridge, /fn set_macos_sidebar_glass/);
+  assert.match(native, /NSClassFromString\(@"NSGlassEffectContainerView"\)/);
+  assert.match(native, /selection\.animator/);
+  assert.match(native, /accessibilityDisplayShouldReduceMotion/);
+});
+
+test("Mac light theme shares a white native canvas without a reserved draft header", async () => {
+  const [css, native] = await Promise.all([
+    source("src/macos.css"),
+    source("src-tauri/native/HWNativeShell.m"),
+  ]);
+  assert.match(css, /\[data-platform="macos"\]\[data-color-mode="light"\]\[data-theme\] \{\s*--bg-primary: #ffffff;/);
+  assert.match(css, /\.chat-main\.is-draft \.chat-topbar \{\s*position: absolute;/);
+  assert.match(css, /\.chat-topbar:not\(:has\(\.chat-workbench-toggle\)\) \{ display: none; \}/);
+  assert.match(native, /window\.backgroundColor = dark[\s\S]*?: NSColor\.whiteColor;/);
+});

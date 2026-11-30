@@ -10,6 +10,7 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=WebKit");
         println!("cargo:rustc-link-lib=framework=CoreImage");
+        println!("cargo:rustc-link-lib=framework=QuartzCore");
         println!("cargo:rerun-if-changed=native/HWNativeShell.m");
         println!("cargo:rerun-if-changed=native/HWUpdatePanel.m");
         println!("cargo:rerun-if-changed=native/HWMobileBridge.m");

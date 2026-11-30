@@ -1,4 +1,7 @@
 pub const DISPLAY_VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(target_os = "macos")]
+pub const PINNED_CODEX_VERSION: &str = "0.172.0";
+#[cfg(not(target_os = "macos"))]
 pub const PINNED_CODEX_VERSION: &str = "0.171.0";
 pub const MANAGED_MCP_BEGIN: &str = "# BEGIN WORKBUDDY MCP";
 pub const MANAGED_MCP_END: &str = "# END WORKBUDDY MCP";
@@ -587,7 +590,7 @@ command = "host"
 
         assert_eq!(config.package_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(config.display_version, config.package_version);
-        assert_eq!(config.codex_version, "0.171.0");
+        assert_eq!(config.codex_version, PINNED_CODEX_VERSION);
     }
 
     #[test]

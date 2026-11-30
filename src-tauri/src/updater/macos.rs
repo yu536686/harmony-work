@@ -1061,6 +1061,24 @@ mod tests {
         fs::write(&payload, bytes).unwrap();
         extract_archive(&payload, &root.join("staged"), Limits::default())
     }
+
+    #[test]
+    #[ignore = "requires a built Mac update archive via HARMONY_MAC_UPDATE_ARCHIVE"]
+    fn packaged_update_archive_passes_production_extraction() {
+        let archive = std::env::var_os("HARMONY_MAC_UPDATE_ARCHIVE").expect("update archive path");
+        let version = std::env::var("HARMONY_MAC_UPDATE_VERSION")
+            .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
+        let temp = Temp::new();
+        let bundle = extract_archive(
+            Path::new(&archive),
+            &temp.0.join("staged"),
+            Limits::default(),
+        )
+        .expect("production updater must accept the archive structure");
+        validate_bundle(&bundle, &version)
+            .expect("archive must contain this release's application bundle");
+    }
+
     fn minimal_bundle(root: &Path, version: &str) -> PathBuf {
         let app = root.join(APP_NAME);
         fs::create_dir_all(app.join("Contents/MacOS")).unwrap();

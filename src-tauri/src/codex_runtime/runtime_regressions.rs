@@ -311,7 +311,7 @@ mod cancellation {
         let script = launcher.with_extension("cjs");
         let program = r#"const fs = require('fs');
 const root = __dirname;
-if (process.argv.includes('--version')) { console.log('codex-cli 0.171.0'); process.exit(0); }
+if (process.argv.includes('--version')) { console.log('codex-cli __CODEX_VERSION__'); process.exit(0); }
 if (process.argv[2] === 'exec') {
   process.stdin.resume();
   process.stdin.on('end', () => {
@@ -351,6 +351,7 @@ require('readline').createInterface({input:process.stdin}).on('line', async line
         fs::write(
             &script,
             program
+                .replace("__CODEX_VERSION__", crate::codex_runtime::config::PINNED_CODEX_VERSION)
                 .replace(
                     "require('readline')",
                     "let turnSequence = 0; require('readline')",

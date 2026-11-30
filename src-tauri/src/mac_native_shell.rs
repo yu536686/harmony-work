@@ -29,7 +29,8 @@ pub struct NativeMenuItem {
 #[cfg(target_os = "macos")]
 extern "C" {
     fn hw_install_native_shell(window: *mut c_void, webview: *mut c_void);
-    fn hw_set_shell_state(window: *mut c_void, width: f64, dark: bool);
+    fn hw_set_shell_state(window: *mut c_void, dark: bool);
+    fn hw_set_sidebar_glass(window: *mut c_void, webview: *mut c_void, geometry: *const std::ffi::c_char) -> bool;
     fn hw_show_dropdown(window: *mut c_void, webview: *mut c_void, options: *const std::ffi::c_char) -> bool;
     fn hw_close_dropdown(window: *mut c_void, menu_id: *const std::ffi::c_char);
     fn hw_update_dropdown(window: *mut c_void, menu_id: *const std::ffi::c_char, items: *const std::ffi::c_char);
@@ -333,22 +334,56 @@ pub fn install(window: &tauri::WebviewWindow) -> tauri::Result<()> {
 }
 
 #[tauri::command]
-pub fn set_macos_shell_state(
-    window: tauri::WebviewWindow,
-    width: f64,
-    dark: bool,
-) -> Result<(), String> {
+pub fn set_macos_shell_state(window: tauri::WebviewWindow, dark: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         window
             .with_webview(move |webview| unsafe {
-                hw_set_shell_state(webview.ns_window(), width, dark);
+                hw_set_shell_state(webview.ns_window(), dark);
             })
             .map_err(|error| error.to_string())?;
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, width, dark);
+        let _ = (window, dark);
     }
     Ok(())
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct SidebarGlassRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct SidebarGlassGeometry {
+    track: Option<SidebarGlassRect>,
+    lens: Option<SidebarGlassRect>,
+    destination: Option<String>,
+    collapsed: bool,
+}
+
+#[tauri::command]
+pub async fn set_macos_sidebar_glass(window: tauri::WebviewWindow, geometry: Option<SidebarGlassGeometry>) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        if window.label() != "main" {
+            return Ok(false);
+        }
+        let json = serde_json::to_string(&geometry).map_err(|error| error.to_string())?;
+        let geometry = CString::new(json).map_err(|error| error.to_string())?;
+        let (send, receive) = tokio::sync::oneshot::channel();
+        window.with_webview(move |webview| unsafe {
+            let _ = send.send(hw_set_sidebar_glass(webview.ns_window(), webview.inner(), geometry.as_ptr()));
+        }).map_err(|error| error.to_string())?;
+        receive.await.map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, geometry);
+        Ok(false)
+    }
 }

@@ -231,6 +231,14 @@ export interface MemoryHealth {
   polluted_heartbeat_count: number;
 }
 
+export const MEMORY_CONSOLIDATION_TASK_NAME = "Memory Consolidation";
+
+export interface MemoryConsolidationOutcome {
+  status: "running" | "success" | "no_change" | "failed";
+  error?: string | null;
+  memory_changes?: { added: number; updated: number; removed: number } | null;
+}
+
 export const memoryApi = {
   list: () => invoke<{ memories: Memory[]; total: number; health?: MemoryHealth }>("list_memories"),
   add: (
@@ -262,8 +270,8 @@ export const memoryApi = {
     invoke<{ indexed: number; failed: number; total_missing: number }>("rebuild_memory_embeddings"),
   cleanupPolluted: () =>
     invoke<{ removed: number }>("cleanup_polluted_memories"),
-  /** Run the nightly Memory Consolidation (Dream) task immediately. */
-  runConsolidationNow: () => invoke<string>("run_memory_consolidation_now", {}),
+  /** Await the actual write outcome rather than the scheduler's start acknowledgement. */
+  runConsolidationNow: () => invoke<MemoryConsolidationOutcome>("run_memory_consolidation_now", {}),
   /** Session-scoped lightweight consolidation after a long chat. */
   triggerConsolidationForSession: (sessionId: string) =>
     invoke<string>("trigger_memory_consolidation_for_session", { sessionId }),

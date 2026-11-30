@@ -83,7 +83,7 @@ pub fn harmony_identity_instructions(provider: &str, model: &str) -> String {
 }
 
 pub(crate) fn uses_harmony_web_search(provider: &str) -> bool {
-    cfg!(windows) && provider == "harmony"
+    cfg!(any(windows, target_os = "macos")) && provider == "harmony"
 }
 
 fn apply_search_config(params: &mut Value, provider: &str) {
@@ -218,15 +218,16 @@ mod tests {
     }
 
     #[test]
-    fn replaces_native_search_for_windows_harmony_only() {
+    fn replaces_native_search_for_harmony_on_windows_and_macos() {
+        let platform_enabled = cfg!(any(windows, target_os = "macos"));
         let mut options = options(CodexPermissionMode::Approval);
         options.provider = "harmony".into();
         for params in [thread_start_params(&options), thread_resume_params("t", &options)] {
-            assert_eq!(params["config"]["web_search"].as_str(), cfg!(windows).then_some("disabled"));
+            assert_eq!(params["config"]["web_search"].as_str(), platform_enabled.then_some("disabled"));
         }
         assert_eq!(
             harmony_identity_instructions("harmony", "deepseek-flash").contains("harmony_web_search"),
-            cfg!(windows)
+            platform_enabled
         );
         options.provider = "deepseek".into();
         assert!(thread_start_params(&options).get("config").is_none());

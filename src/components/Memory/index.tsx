@@ -1,14 +1,13 @@
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { Brain, Check, Edit3, Lock, RefreshCw, Search, Sparkles, Trash2, Users, X } from "lucide-react";
 import { RootState, memoryActions } from "../../store";
 import { memoryApi, schedulerApi, ScheduledTask, type Memory as MemoryItem, type MemoryHealth, type MemoryVisibility } from "../../services/tauri";
+import { MEMORY_CONSOLIDATION_TASK_NAME, type MemoryConsolidationOutcome } from "../../services/tauri/config";
 import ConfirmDialog from "../ConfirmDialog";
 import "./Memory.css";
-
-const MEMORY_CONSOLIDATION_NAME = "Memory Consolidation";
 
 const KIND_OPTIONS: Array<{ value: string; labelKey: string }> = [
   { value: "preference", labelKey: "memory.kindPreference" },
@@ -68,6 +67,7 @@ export default function Memory({ embedded = false, hidePageHeader = false }: Mem
   const [cleaningPolluted, setCleaningPolluted] = useState(false);
   const [dreamTask, setDreamTask] = useState<ScheduledTask | null>(null);
   const [consolidating, setConsolidating] = useState(false);
+  const manualDreamRun = useRef(false);
 
   const loadMemories = useCallback(async () => {
     try {
@@ -82,15 +82,27 @@ export default function Memory({ embedded = false, hidePageHeader = false }: Mem
   const loadDreamStatus = useCallback(async () => {
     try {
       const { tasks } = await schedulerApi.list();
-      const found = tasks.find((task) => task.name === MEMORY_CONSOLIDATION_NAME) ?? null;
+      const found = tasks.find((task) => task.name === MEMORY_CONSOLIDATION_TASK_NAME) ?? null;
       setDreamTask(found);
-      if (found?.last_run_status === "running") {
-        setConsolidating(true);
-      }
+      if (!manualDreamRun.current) setConsolidating(found?.last_run_status === "running");
     } catch {
       setDreamTask(null);
     }
   }, []);
+
+  const showConsolidationOutcome = useCallback((outcome: MemoryConsolidationOutcome) => {
+    setError(null);
+    setNotice(null);
+    if (outcome.status === "running") {
+      setNotice(t("memory.dreamAlreadyRunning"));
+    } else if (outcome.status === "no_change") {
+      setNotice(t("memory.dreamNoChangeDetail"));
+    } else if (outcome.status === "failed") {
+      setError(t("memory.dreamFailed", { error: outcome.error || t("memory.dreamUnknownError") }));
+    } else if (outcome.memory_changes) {
+      setNotice(t("memory.dreamChanges", { ...outcome.memory_changes }));
+    }
+  }, [t]);
 
   useEffect(() => {
     void loadMemories();
@@ -101,28 +113,20 @@ export default function Memory({ embedded = false, hidePageHeader = false }: Mem
   useEffect(() => {
     if (!dreamTask?.id) return;
     let active = true;
-    const unlistenPromise = listen<{ status?: string; error?: string }>(
+    const unlistenPromise = listen<MemoryConsolidationOutcome>(
       `task_status_${dreamTask.id}`,
       (event) => {
-        if (!active) return;
+        if (!active || manualDreamRun.current) return;
         const status = event.payload?.status;
         if (status === "running") {
           setConsolidating(true);
           setError(null);
+          setNotice(null);
         } else {
           setConsolidating(false);
           void loadMemories();
           void loadDreamStatus();
-          if (status === "success") {
-            setError(null);
-            setNotice("记忆整理已完成，已刷新最新记忆列表。");
-          } else if (status === "no_change") {
-            setError(null);
-            setNotice(t("memory.dreamNoChange"));
-          } else if (status === "failed") {
-            setNotice(null);
-            setError(event.payload?.error ? `记忆整理失败：${event.payload.error}` : "记忆整理失败");
-          }
+          showConsolidationOutcome(event.payload);
         }
       },
     );
@@ -130,7 +134,7 @@ export default function Memory({ embedded = false, hidePageHeader = false }: Mem
       active = false;
       void unlistenPromise.then((fn) => fn()).catch(() => {});
     };
-  }, [dreamTask?.id, loadMemories, loadDreamStatus, t]);
+  }, [dreamTask?.id, loadMemories, loadDreamStatus, showConsolidationOutcome]);
 
   const filteredMemories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -273,16 +277,24 @@ export default function Memory({ embedded = false, hidePageHeader = false }: Mem
   };
 
   const handleRunDream = async () => {
+    if (manualDreamRun.current) return;
+    manualDreamRun.current = true;
     setConsolidating(true);
     setNotice(null);
     setError(null);
+    let waitForExistingRun = false;
     try {
-      await memoryApi.runConsolidationNow();
-      setNotice("记忆整理任务已启动，完成后将自动刷新列表…");
-      await loadDreamStatus();
+      const outcome = await memoryApi.runConsolidationNow();
+      showConsolidationOutcome(outcome);
+      waitForExistingRun = outcome.status === "running";
+      if (!waitForExistingRun) await loadMemories();
     } catch (e) {
-      setConsolidating(false);
       setError(t("memory.dreamFailed", { error: String(e) }));
+    } finally {
+      manualDreamRun.current = false;
+      setConsolidating(false);
+      if (waitForExistingRun) await loadMemories();
+      await loadDreamStatus();
     }
   };
 
@@ -403,7 +415,7 @@ export default function Memory({ embedded = false, hidePageHeader = false }: Mem
               <span>累计：{dreamTask?.run_count ?? 0} 次</span>
               {dreamTask?.last_run_status && (
                 <span>
-                  状态：{dreamTask.last_run_status === "no_change" ? t("memory.dreamNoChange") : dreamTask.last_run_status}
+                  {t("memory.dreamLastStatus")}：{t(`memory.dreamStatus.${dreamTask.last_run_status}`, { defaultValue: dreamTask.last_run_status })}
                 </span>
               )}
             </div>
@@ -427,26 +439,14 @@ export default function Memory({ embedded = false, hidePageHeader = false }: Mem
         )}
 
         {notice && (
-          <div
-            style={{
-              padding: "8px 14px",
-              background: "rgba(34, 197, 94, 0.12)",
-              borderLeft: "3px solid #22c55e",
-              color: "#15803d",
-              borderRadius: 8,
-              fontSize: "0.85rem",
-              marginBottom: 12,
-              display: "flex",
-              justifyContent: "space-between",
-            }}
-          >
+          <div role="status" className="memory-notice">
             <span>{notice}</span>
-            <button onClick={() => setNotice(null)} style={{ background: "none", border: "none", color: "inherit", cursor: "pointer" }}>✕</button>
+            <button type="button" className="memory-icon-action" onClick={() => setNotice(null)} aria-label={t("common.close")}><X size={14} aria-hidden="true" /></button>
           </div>
         )}
 
         {error && (
-          <div
+          <div role="alert"
             style={{
               padding: "8px 14px",
               background: "rgba(220,53,69,0.14)",

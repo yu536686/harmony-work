@@ -1,0 +1,10 @@
+{
+  "productName": "Harmony Work Mac Preview",
+  "version": "2.1.0-rc1",
+  "identifier": "com.harmony.work-macos-preview",
+  "bundle": {
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
+}

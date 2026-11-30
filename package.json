@@ -65,6 +65,8 @@
     "dompurify": "3.4.17"
   },
   "optionalDependencies": {
+    "@openai/harmony-codex-darwin-arm64": "npm:@openai/codex@0.172.0-darwin-arm64",
+    "@openai/harmony-codex-darwin-x64": "npm:@openai/codex@0.172.0-darwin-x64",
     "mac-use-mcp": "^1.1.1"
   },
   "devDependencies": {

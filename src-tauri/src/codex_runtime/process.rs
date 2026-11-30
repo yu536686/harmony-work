@@ -298,6 +298,7 @@ fn bundled_codex_candidates_from(current_exe: &Path) -> Vec<PathBuf> {
         directory.join("resources").join("codex").join(binary),
     ];
     if let Some(contents) = directory.parent() {
+        candidates.push(contents.join("Resources").join("resources").join("codex").join("bin").join(binary));
         candidates.push(contents.join("Resources").join(binary));
         candidates.push(
             contents
@@ -346,11 +347,12 @@ fn parse_codex_version(output: &str) -> Option<String> {
 fn npm_codex_candidate() -> Option<PathBuf> {
     let (package_suffix, target_triple) = npm_codex_target()?;
     let current_dir = std::env::current_dir().ok()?;
+    let package_prefix = if cfg!(target_os = "macos") { "harmony-codex" } else { "codex" };
     Some(
         current_dir
             .join("node_modules")
             .join("@openai")
-            .join(format!("codex-{package_suffix}"))
+            .join(format!("{package_prefix}-{package_suffix}"))
             .join("vendor")
             .join(target_triple)
             .join("bin")
