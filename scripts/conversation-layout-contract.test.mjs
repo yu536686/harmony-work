@@ -80,6 +80,25 @@ test("Mac and Windows share conversation layout and live execution motion", asyn
   assert.match(spatial, /\[data-platform="windows"\] \.window-titlebar\.spatial-titlebar/);
 });
 
+test("Windows keeps the purple new-chat button separate from light navigation item states", async () => {
+  const css = await readProjectFile("src/themes/spatialStudio.css");
+  assert.match(css, /\[data-color-mode="light"\] \.nav-item:not\(\.spatial-new-chat-cta\):hover/);
+  assert.match(css, /\[data-color-mode="light"\] \.nav-item:not\(\.spatial-new-chat-cta\)\.active/);
+  assert.match(css, /\.spatial-new-chat-cta \{[^}]*background: linear-gradient[^}]*color: #ffffff/);
+});
+
+test("Windows workbench opens as a sibling, expands the native window and uses only current-session artifacts", async () => {
+  const [shared, shell, chat] = await Promise.all([
+    readProjectFile("src/components/Chat/ConversationExperience.css"),
+    readProjectFile("src-tauri/src/windows_native_shell.rs"),
+    readProjectFile("src/components/Chat/index.tsx"),
+  ]);
+  assert.match(shared, /\[data-platform="windows"\] \.workbench-panel\s*\{[^}]*position: relative[^}]*calc\(100% - 428px\)/);
+  assert.match(shell, /fn set_windows_workbench_open/);
+  assert.match(chat, /useWindowsWorkbenchWindow\(visible && workbenchOpen, workbenchWidth\)/);
+  assert.match(chat, /!isDraft && displaySessionId === artifactSnapshot\?\.sessionId/);
+});
+
 test("browser and updater IPC remain available after attaching an additional webview", async () => {
   const [browser, updater, bootstrap, platform, mainWindow] = await Promise.all([
     readProjectFile("src-tauri/src/commands/workbench_browser.rs"),

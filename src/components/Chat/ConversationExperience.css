@@ -1076,6 +1076,22 @@
   }
 }
 
+[data-platform="windows"] .workbench-panel {
+  position: relative;
+  inset: auto;
+  --windows-workbench-w: min(var(--workbench-w, 480px), max(45%, calc(100% - 428px)));
+  width: var(--windows-workbench-w) !important;
+  min-width: 0 !important;
+  flex: 0 0 var(--windows-workbench-w);
+  flex-basis: var(--windows-workbench-w) !important;
+  z-index: auto;
+  box-shadow: none;
+}
+
+[data-platform="windows"] .workbench-icon-button {
+  flex: 0 0 30px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .workbench-spin { animation: none; }
 }

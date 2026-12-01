@@ -50,6 +50,7 @@ import ConversationContextMenu, { type ConversationMenuAction } from "./Conversa
 import { artifactFileActions, canUseFileMenu, type OpenArtifactMenu } from "./artifactFileMenu";
 import WorkbenchPanel, { type WorkbenchBrowserTarget } from "./WorkbenchPanel";
 import { supportsNativeWorkbenchBrowser } from "./workbenchBrowserBridge";
+import { useWindowsWorkbenchWindow } from "./useWindowsWorkbenchWindow";
 import MessageAttachments from "./MessageAttachments";
 import { mainChatCapability } from "../../utils/providerCapabilities";
 import {
@@ -347,6 +348,7 @@ export type ChatNavigateTab = (
 ) => void;
 
 interface ChatProps {
+  visible?: boolean;
   displayName?: string | null;
   onNavigateTab?: ChatNavigateTab;
   sidebarHost?: HTMLElement | null;
@@ -356,6 +358,7 @@ interface ChatProps {
 }
 
 const PROJECT_STORAGE_KEY = "workbuddy.chatProjectDirectories.v3";
+const EMPTY_ARTIFACTS: SessionArtifact[] = [];
 const LEGACY_PROJECT_STORAGE_PREFIX = "workbuddy.chatProjectDirectories.v2.";
 
 function readProjectDirectories(): string[] {
@@ -422,7 +425,7 @@ function buildSteerMessageGrouping(messages: Array<{ id: string; role: string; c
   return { hiddenSteerIds, attachedSteersByMsgId };
 }
 
-export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarCollapsed = false, onFocusChat, newChatRequest = 0 }: ChatProps = {}) {
+export default function Chat({ visible = true, displayName, onNavigateTab, sidebarHost, sidebarCollapsed = false, onFocusChat, newChatRequest = 0 }: ChatProps = {}) {
   const { t } = useTranslation();
   const dispatch = useDispatch();
   const { sessions, activeSessionId, pendingMainChatNav } = useSelector((s: RootState) => s.sessions);
@@ -975,7 +978,10 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   const running = displaySessionId ? isRunning[displaySessionId] ?? false : false;
   const activePlan = displaySessionId ? planBySession[displaySessionId] ?? [] : [];
   const executionModel = displaySessionId ? executionBySession[displaySessionId] ?? null : null;
-  const [activeArtifacts, setActiveArtifacts] = useState<SessionArtifact[]>([]);
+  const [artifactSnapshot, setArtifactSnapshot] = useState<{ sessionId: string; artifacts: SessionArtifact[] }>();
+  const activeArtifacts = !isDraft && displaySessionId === artifactSnapshot?.sessionId
+    ? artifactSnapshot.artifacts
+    : EMPTY_ARTIFACTS;
   const [workbenchOpenBySession, setWorkbenchOpenBySession] = useState<Record<string, boolean>>({});
   const [workbenchWidth, setWorkbenchWidth] = useState(() => {
     const stored = Number(localStorage.getItem(WORKBENCH_WIDTH_STORAGE_KEY));
@@ -990,6 +996,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
   const [focusedAnnotationId, setFocusedAnnotationId] = useState<string | null>(null);
   const workbenchScope = displaySessionId ?? (isDraft && supportsNativeWorkbenchBrowser() ? "workbench-draft" : null);
   const workbenchOpen = Boolean(workbenchScope && workbenchOpenBySession[workbenchScope]);
+  useWindowsWorkbenchWindow(visible && workbenchOpen, workbenchWidth);
   const activeAnnotationDraft = displaySessionId
     ? annotationDraftsBySession[displaySessionId] ?? emptyAnnotationDraft
     : emptyAnnotationDraft;
@@ -1240,7 +1247,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     setLoadingMoreHistory(false);
     prevLastChatIdRef.current = null;
     isNearBottomRef.current = true;
-    setActiveArtifacts([]);
+    setArtifactSnapshot(undefined);
 
     const load = async () => {
       try {
@@ -1251,7 +1258,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           chatApi.getExecutionHistory(displaySessionId),
         ]);
         if (cancelled) return;
-        setActiveArtifacts(artifacts);
+        setArtifactSnapshot({ sessionId: displaySessionId, artifacts });
         seedContextUsage(displaySessionId);
         // Use setMessagesWithFrozen: if a frozenBubble exists for this session (set during
         // a recent agent run), it is preserved as a single collapsed bubble. For sessions
@@ -1415,7 +1422,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
     artifactsApi.onUpdated(sessionId, () => {
       artifactsApi.list(sessionId)
         .then((artifacts) => {
-          if (!cancelled) setActiveArtifacts(artifacts);
+          if (!cancelled) setArtifactSnapshot({ sessionId, artifacts });
         })
         .catch(() => {});
     })
@@ -1735,7 +1742,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           artifactsApi.list(boundSessionId)
             .then((artifacts) => {
               if (activeSessionIdRef.current === boundSessionId) {
-                setActiveArtifacts(artifacts);
+                setArtifactSnapshot({ sessionId: boundSessionId, artifacts });
               }
             })
             .catch(() => {});
@@ -2975,6 +2982,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
               <button
                 type="button"
                 className={`chat-workbench-toggle portal-lit${workbenchOpen ? " active" : ""}`}
+                aria-expanded={workbenchOpen}
                 onClick={() => setWorkbenchOpenBySession((current) => ({
                   ...current,
                   [workbenchScope]: !workbenchOpen,
@@ -3538,7 +3546,7 @@ export default function Chat({ displayName, onNavigateTab, sidebarHost, sidebarC
           )}
           <WorkbenchPanel
             key={workbenchScope}
-            open={workbenchOpen}
+            open={visible && workbenchOpen}
             width={workbenchWidth}
             sessionId={workbenchScope}
             draft={!displaySessionId}

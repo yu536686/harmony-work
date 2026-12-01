@@ -184,9 +184,147 @@ pub fn set_windows_shell_state(app: tauri::AppHandle, dark: bool) -> Result<(), 
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WindowBounds {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn expand_workbench_bounds(
+    window: WindowBounds,
+    work_area: WindowBounds,
+    extra_width: i32,
+) -> Option<WindowBounds> {
+    let width = window.width.saturating_add(extra_width).min(work_area.width);
+    if width <= window.width {
+        return None;
+    }
+    let right = work_area.x.saturating_add(work_area.width);
+    let x = window.x.clamp(work_area.x, right.saturating_sub(width));
+    Some(WindowBounds { x, width, ..window })
+}
+
+#[cfg(target_os = "windows")]
+fn resize_for_workbench(window: &tauri::Window, open: bool, panel_width: u32) -> Result<(), String> {
+    use std::sync::Mutex;
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+    };
+
+    static EXPANSION: Mutex<Option<(WindowBounds, WindowBounds)>> = Mutex::new(None);
+    let mut saved = EXPANSION.lock().map_err(|error| error.to_string())?;
+    let fixed = window.is_fullscreen().map_err(|error| error.to_string())?
+        || window.is_maximized().map_err(|error| error.to_string())?
+        || window.is_minimized().map_err(|error| error.to_string())?
+        || !window.is_resizable().map_err(|error| error.to_string())?;
+    if fixed {
+        if !open {
+            saved.take();
+        }
+        return Ok(());
+    }
+    let hwnd = HWND(window.hwnd().map_err(|error| error.to_string())?.0);
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut rect) }.map_err(|error| error.to_string())?;
+    let current = WindowBounds {
+        x: rect.left,
+        y: rect.top,
+        width: rect.right - rect.left,
+        height: rect.bottom - rect.top,
+    };
+    let move_window = |bounds: WindowBounds| unsafe {
+        SetWindowPos(
+            hwnd, HWND::default(), bounds.x, bounds.y, bounds.width, bounds.height,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )
+    }.map_err(|error| error.to_string());
+
+    if open {
+        if saved.is_some() {
+            return Ok(());
+        }
+        let Some(monitor) = window.current_monitor().map_err(|error| error.to_string())? else {
+            return Ok(());
+        };
+        let area = monitor.work_area();
+        let factor = window.scale_factor().map_err(|error| error.to_string())?;
+        let extra_width = (f64::from(panel_width.clamp(360, 1200) + 8) * factor).round() as i32;
+        let work_area = WindowBounds {
+            x: area.position.x,
+            y: area.position.y,
+            width: area.size.width as i32,
+            height: area.size.height as i32,
+        };
+        if let Some(target) = expand_workbench_bounds(current, work_area, extra_width) {
+            move_window(target)?;
+            *saved = Some((current, target));
+        }
+    } else if let Some((original, expanded)) = saved.take() {
+        // Do not undo user moves, resizes, or display changes made while the panel was open.
+        if current == expanded {
+            move_window(original)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_windows_workbench_open(
+    main: tauri::Webview,
+    open: bool,
+    panel_width: u32,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        if main.label() != "main" || main.window().label() != "main" {
+            return Err("Workbench resizing is only available in the main window".into());
+        }
+        let window = main.window();
+        let (send, receive) = tokio::sync::oneshot::channel();
+        main.run_on_main_thread(move || {
+            let _ = send.send(resize_for_workbench(&window, open, panel_width));
+        }).map_err(|error| error.to_string())?;
+        receive.await.map_err(|error| error.to_string())?
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (main, open, panel_width);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_allowed_main_navigation;
+    use super::{expand_workbench_bounds, is_allowed_main_navigation, WindowBounds};
+
+    #[test]
+    fn workbench_grows_right_and_preserves_height_when_the_monitor_has_room() {
+        let original = WindowBounds { x: 100, y: 80, width: 1380, height: 820 };
+        let area = WindowBounds { x: 0, y: 0, width: 2560, height: 1400 };
+        assert_eq!(
+            expand_workbench_bounds(original, area, 488),
+            Some(WindowBounds { width: 1868, ..original }),
+        );
+    }
+
+    #[test]
+    fn workbench_respects_right_edge_negative_monitor_origin_and_full_width() {
+        let area = WindowBounds { x: -1920, y: 0, width: 1920, height: 1040 };
+        let original = WindowBounds { x: -1420, y: 80, width: 1380, height: 820 };
+        assert_eq!(
+            expand_workbench_bounds(original, area, 600),
+            Some(WindowBounds { x: -1920, width: 1920, ..original }),
+        );
+        assert_eq!(
+            expand_workbench_bounds(WindowBounds { x: area.x, width: area.width, ..original }, area, 488),
+            None,
+        );
+    }
 
     #[test]
     fn blocks_main_webview_escape_while_allowing_spa_root() {

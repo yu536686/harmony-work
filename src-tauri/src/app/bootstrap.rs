@@ -1389,6 +1389,7 @@ fn run_impl() {
             crate::mac_mobile_bridge::close_macos_mobile_bridge,
             open_path,
             crate::windows_native_shell::set_windows_shell_state,
+            crate::windows_native_shell::set_windows_workbench_open,
             crate::mac_native_shell::set_macos_shell_state,
             crate::mac_native_shell::set_macos_sidebar_glass,
             crate::mac_native_shell::show_macos_dropdown,

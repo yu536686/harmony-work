@@ -727,11 +727,12 @@
 }
 
 [data-platform="windows"] .chat-workbench-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
   height: 30px;
-  padding: 0 11px;
+  padding: 0;
   border-radius: 999px;
   border: 1px solid var(--spatial-border-subtle);
   background: var(--spatial-surface-1);
@@ -751,18 +752,21 @@
 }
 
 [data-platform="windows"] .spatial-canvas-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  position: absolute;
+  inset: -6px -6px auto auto;
+  display: grid;
+  place-items: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(--spatial-violet);
   color: #ffffff;
   font-size: 10px;
   font-weight: 700;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 /* ── 5. Codex Desktop (图1) Two-Tier Stacked Composer + Bottom Fade Scrim ─ */
@@ -2515,12 +2519,12 @@
   border-bottom-color: transparent !important;
 }
 
-[data-platform="windows"][data-color-mode="light"] .nav-item:hover,
+[data-platform="windows"][data-color-mode="light"] .nav-item:not(.spatial-new-chat-cta):hover,
 [data-platform="windows"][data-color-mode="light"] .project-session-row:hover {
   background: rgba(15, 23, 42, 0.045);
 }
 
-[data-platform="windows"][data-color-mode="light"] .nav-item.active,
+[data-platform="windows"][data-color-mode="light"] .nav-item:not(.spatial-new-chat-cta).active,
 [data-platform="windows"][data-color-mode="light"] .project-session-row.active {
   background: rgba(15, 23, 42, 0.055);
   border-color: transparent !important;
@@ -2528,8 +2532,13 @@
   color: var(--spatial-ink-1);
 }
 
-[data-platform="windows"][data-color-mode="light"] .nav-item.active svg {
+[data-platform="windows"][data-color-mode="light"] .nav-item:not(.spatial-new-chat-cta).active svg {
   color: var(--spatial-violet);
+}
+
+[data-platform="windows"][data-color-mode="light"] .nav-item.spatial-new-chat-cta {
+  background: linear-gradient(135deg, #5733cc, #6b45d0);
+  border-left-color: rgba(255, 255, 255, 0.28) !important;
 }
 
 [data-platform="windows"][data-color-mode="light"] .spatial-composer-tray {
