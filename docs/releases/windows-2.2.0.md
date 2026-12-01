@@ -6,7 +6,7 @@
 
 ## 构建产物与校验值
 
-- **全量离线安装包**：`Harmony-Work-2.2.0-x64-setup-r2.exe`
+- **全量离线安装包**：`Harmony-Work-2.2.0-r2-x64-setup.exe`
   - 大小：`931,212,849` 字节
   - SHA-256：`e68d129ad98e1a4b65b59ec1ff05076f3d40d0d669357a363bc4ba4ad597243e`
 - **轻量更新包（兼容基线与初版 2.2.0 相同）**：`Harmony-Work-2.2.0-x64-light-r2.exe`

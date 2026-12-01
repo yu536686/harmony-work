@@ -95,7 +95,7 @@ flowchart LR
 
 从 [Harmony Work 官网](https://www.harmonywork.com.cn/workbuddy#download) 下载 Windows x64 安装包。官网入口会跳转至腾讯云 CDN，当前文件为：
 
-- [2.2.0 修订版全量离线安装包](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.0-x64-setup-r2.exe)：首次安装或运行环境不完整时使用。
+- [2.2.0 修订版全量离线安装包](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.0-r2-x64-setup.exe)：首次安装或运行环境不完整时使用。
 - [2.2.0 修订版轻量更新包](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.0-x64-light-r2.exe)：需要已有兼容的 Windows 完整安装，复用已安装的运行环境。已安装原 2.2.0 的用户需手动下载安装修订版。
 
 需要核对文件完整性时，在安装包所在目录运行：
