@@ -163,7 +163,44 @@ describe("Settings main chat provider capabilities", () => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("workbuddy.marketingUser");
   Object.defineProperty(navigator, "userAgent", { configurable: true, value: originalUserAgent });
+});
+
+describe("Settings Harvis models", () => {
+  it("uses the active account catalog on Windows without changing or reading chat credentials", async () => {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Windows" });
+    localStorage.setItem("workbuddy.marketingUser", JSON.stringify({ id: "owner", approvalStatus: "active" }));
+    mocks.state.settings.settings = {
+      provider: "openai", openai_api_key: "chat-key", harmony_api_key: "",
+      workspace_root: "/workspace", harvis_image_model: "legacy-image",
+    };
+    mocks.invoke.mockResolvedValue({
+      userId: "owner",
+      models: [{ id: "harmony-image", label: "Harmony Image", kind: "image" }],
+      selections: { image: "harmony-image", video: "", music: "" },
+    });
+    mocks.fetchModels.mockResolvedValue([{ id: "other-image", kind: "image" }]);
+    render(<Settings theme="violet" setTheme={vi.fn()} initialSection="model-api" />);
+
+    const image = screen.getByRole("combobox", { name: "生图" });
+    await waitFor(() => expect(image).toHaveValue("harmony-image"));
+    expect(mocks.invoke).toHaveBeenCalledWith("harvis_account_options");
+    expect(mocks.fetchModels).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button", { name: "settings.fetchModels" })[0]);
+    await waitFor(() => expect(mocks.fetchModels).toHaveBeenCalled());
+    expect(within(image).queryByRole("option", { name: "other-image" })).not.toBeInTheDocument();
+    expect(image).toHaveValue("harmony-image");
+    expect(mocks.save).not.toHaveBeenCalled();
+  });
+
+  it("keeps the legacy Harmony Harvis controls on macOS", async () => {
+    renderSettings();
+    await waitForCatalog();
+    const legacy = screen.getByText("Harvis 创作模型").parentElement!;
+    expect(within(legacy).getAllByRole("combobox")).toHaveLength(4);
+    expect(mocks.invoke).not.toHaveBeenCalledWith("harvis_account_options");
+  });
 });
 
 describe("Settings embedding model dropdown", () => {

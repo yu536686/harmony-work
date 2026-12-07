@@ -15,7 +15,7 @@ import {
   skillEvolutionApi,
   parseSkillConfig,
   openPath,
-  SkillCatalogItem,
+  ScannedSkillCatalogItem,
   ClawHubSkill,
   ClaudePluginListItem,
   ClaudePluginDetail,
@@ -39,11 +39,19 @@ interface SkillsProps {
 type SkillWorkbenchView = "installed" | "discover" | "diagnostics";
 type DiscoverySource = "local" | "harmony" | "hub" | "official" | "openai";
 
+function concreteMarketVersion(value: string | null | undefined) {
+  const version = value?.trim();
+  return version && version.toLowerCase() !== "latest" ? version : undefined;
+}
+
+const installedActionStyle = { fontSize: 11, padding: "3px 8px" };
+
 const SOURCE_BADGE: Record<string, { label: string; color: string }> = {
   builtin:   { label: "builtin",   color: "var(--text-muted)" },
   installed: { label: "installed", color: "#28a745" },
   workspace: { label: "workspace", color: "#ffc107" },
   registry:  { label: "registry",  color: "var(--accent)" },
+  "harmony-market": { label: "Harmony", color: "var(--accent)" },
 };
 const IS_MACOS = navigator.userAgent.includes("Macintosh");
 
@@ -61,11 +69,11 @@ export default function Skills({ onNavigateTab, embedded = false }: SkillsProps 
   const [compatChecking, setCompatChecking] = useState(false);
 
   // Catalog (detailed skill info from file system)
-  const [catalog, setCatalog] = useState<SkillCatalogItem[]>([]);
+  const [catalog, setCatalog] = useState<ScannedSkillCatalogItem[]>([]);
 
-  // Uninstall confirmation dialog
-  const [uninstallTarget, setUninstallTarget] = useState<string | null>(null);
-  const [uninstalling, setUninstalling] = useState(false);
+  const [uninstallTarget, setUninstallTarget] = useState<{ id: string; name: string } | null>(null);
+  const [installedAction, setInstalledAction] = useState<{ id: string; kind: "uninstall" | "initialize" | "check" } | null>(null);
+  const [marketUpdates, setMarketUpdates] = useState<Record<string, { slug: string; current: string | null; version: string } | undefined>>({});
 
   // Sync from disk
   const [syncing, setSyncing] = useState(false);
@@ -117,7 +125,10 @@ export default function Skills({ onNavigateTab, embedded = false }: SkillsProps 
       dispatch(skillsActions.setSkills(skills));
     }).catch((e) => setError(t("skills.failedLoad", { error: String(e) })));
 
-    skillsApi.catalog().then(setCatalog).catch(() => {});
+    skillsApi.catalog().then(setCatalog).catch((e) => {
+      setCatalog([]);
+      setError(t("skills.failedLoad", { error: String(e) }));
+    });
   }, [dispatch, t]);
 
   const loadEvolution = useCallback(() => {
@@ -240,24 +251,73 @@ export default function Skills({ onNavigateTab, embedded = false }: SkillsProps 
     }
   };
 
-  const handleUninstall = (skillName: string) => {
-    setUninstallTarget(skillName);
+  const clearRuntimeVerification = (id: string) => {
+    setRuntimeVerifications((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
   };
 
   const doUninstall = async () => {
-    if (!uninstallTarget) return;
-    const skillName = uninstallTarget;
-    setUninstalling(true);
+    if (!uninstallTarget || installedAction || harmonyInstalling) return;
+    const { id, name } = uninstallTarget;
+    setInstalledAction({ id, kind: "uninstall" });
     setError(null);
+    setSuccessMsg(null);
     try {
-      await skillsApi.uninstall(skillName);
-      setSuccessMsg(t("skills.uninstallSuccess", { name: skillName }));
-      loadSkills();
+      await skillsApi.uninstall(name, id);
+      setSuccessMsg(t("skills.uninstallSuccess", { name }));
     } catch (e) {
       setError(t("skills.uninstallFailed", { error: String(e) }));
     } finally {
-      setUninstalling(false);
+      clearRuntimeVerification(id);
+      setMarketUpdates((current) => ({ ...current, [id]: undefined }));
+      loadSkills();
+      setInstalledAction(null);
       setUninstallTarget(null);
+    }
+  };
+
+  const initializeInstalled = async (id: string, name: string) => {
+    if (installedAction || harmonyInstalling) return;
+    setInstalledAction({ id, kind: "initialize" });
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await skillsApi.initialize(id);
+      clearRuntimeVerification(id);
+      loadSkills();
+      setSuccessMsg(t("skills.initializeSuccess", { name }));
+    } catch (e) {
+      setError(t("skills.initializeFailed", { error: String(e) }));
+    } finally {
+      setInstalledAction(null);
+    }
+  };
+
+  const checkMarketUpdate = async (entry: ScannedSkillCatalogItem) => {
+    const { skill_id: id, market_id: slug, market_version: current } = entry;
+    if (!slug || installedAction || harmonyInstalling) return;
+    setInstalledAction({ id, kind: "check" });
+    setMarketUpdates((previous) => ({ ...previous, [id]: undefined }));
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const { items } = await harmonyMarketApi.lookup(slug);
+      const version = items.length === 1 && items[0].slug === slug
+        ? concreteMarketVersion(items[0].version)
+        : undefined;
+      if (!version) throw new Error(t("skills.marketVersionUnavailable"));
+      if (concreteMarketVersion(current) === version) {
+        setSuccessMsg(t("skills.marketUpToDate", { name: entry.name }));
+      } else {
+        setMarketUpdates((previous) => ({ ...previous, [id]: { slug, current, version } }));
+      }
+    } catch (e) {
+      setError(t("skills.marketCheckFailed", { error: String(e) }));
+    } finally {
+      setInstalledAction(null);
     }
   };
 
@@ -528,36 +588,39 @@ export default function Skills({ onNavigateTab, embedded = false }: SkillsProps 
     }
   };
 
-  const handleHarmonyInstall = async (skill: ClawHubSkill) => {
-    setHarmonyInstalling(skill.slug);
-    setHarmonyProgress({ slug: skill.slug, phase: "downloading", percent: 0 });
+  const handleHarmonyInstall = async (
+    slug: string,
+    update?: { skillId: string; expectedVersion: string },
+  ) => {
+    if (harmonyInstalling || installedAction) return;
+    setHarmonyInstalling(slug);
+    setHarmonyProgress({ slug, phase: "downloading", percent: 0 });
     setError(null);
     setSuccessMsg(null);
     try {
-      const installed = await harmonyMarketApi.install(skill.slug);
-      await refreshInstalledLifecycle(installed.name);
+      const installed = await harmonyMarketApi.install(slug, update);
+      if (update) clearRuntimeVerification(update.skillId);
       loadSkills();
-      setSuccessMsg(t("skills.installSuccess", { name: installed.name }));
-      await handleHarmonySearch();
+      setSuccessMsg(t(update ? "skills.marketUpdateSuccess" : "skills.installSuccess", { name: installed.name }));
     } catch (e) {
-      setError(t("skills.installFailed", { error: String(e) }));
+      setError(t(update ? "skills.marketUpdateFailed" : "skills.installFailed", { error: String(e) }));
     } finally {
+      if (update) setMarketUpdates((current) => ({ ...current, [update.skillId]: undefined }));
       setHarmonyInstalling(null);
       setHarmonyProgress(null);
     }
   };
 
   const catalogByName = Object.fromEntries(catalog.map((c) => [c.name.toLowerCase(), c]));
-  const skillSource = (skill: { config: string; name: string }) => {
+  const catalogById = Object.fromEntries(catalog.map((c) => [c.skill_id, c]));
+  const skillSource = (skill: { config: string; id: string }) => {
     const meta = parseSkillConfig(skill.config);
-    const catalogSource = catalogByName[skill.name.toLowerCase()]?.source;
+    const catalogSource = catalogById[skill.id]?.source;
     return meta.source || meta.lifecycle || catalogSource || "installed";
   };
   const visibleSkills = skills.filter((skill) => {
     const meta = parseSkillConfig(skill.config);
-    if (meta.lifecycle === "builtin" || meta.source === "builtin") return false;
-    const source = skillSource(skill);
-    return source !== "builtin";
+    return meta.lifecycle !== "builtin" && meta.source !== "builtin" && catalogById[skill.id]?.source !== "builtin";
   });
 
   const installedSkills = visibleSkills.filter((s) => {
@@ -690,12 +753,12 @@ export default function Skills({ onNavigateTab, embedded = false }: SkillsProps 
         <ConfirmDialog
           open={!!uninstallTarget}
           title={t("skills.uninstallConfirmTitle")}
-          message={t("skills.uninstallConfirm", { name: uninstallTarget ?? "" })}
+          message={t("skills.uninstallConfirm", { name: uninstallTarget?.name ?? "" })}
           confirmLabel={t("skills.uninstallBtn")}
           cancelLabel={t("common.cancel")}
-          loading={uninstalling}
+          loading={installedAction?.kind === "uninstall"}
           onConfirm={doUninstall}
-          onCancel={() => !uninstalling && setUninstallTarget(null)}
+          onCancel={() => installedAction?.kind !== "uninstall" && setUninstallTarget(null)}
         />
 
         {/* Lifecycle workbench */}
@@ -824,10 +887,17 @@ export default function Skills({ onNavigateTab, embedded = false }: SkillsProps 
             ) : (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 12 }}>
               {installedSkills.map((skill) => {
-                const catalogEntry = catalogByName[skill.name.toLowerCase()];
+                const catalogEntry = catalogById[skill.id];
                 const source = skillSource(skill);
-                const badge = SOURCE_BADGE[source] ?? SOURCE_BADGE.builtin;
-                const canUninstall = source === "installed" || source === "workspace";
+                const badge = SOURCE_BADGE[source] ?? SOURCE_BADGE.installed;
+                const canManage = catalogEntry?.manageable === true;
+                const busy = !!installedAction || !!harmonyInstalling;
+                const action = installedAction?.id === skill.id ? installedAction.kind : undefined;
+                const slug = catalogEntry?.market_id;
+                const checked = marketUpdates[skill.id];
+                const updateVersion = checked && checked.slug === slug && checked.current === catalogEntry?.market_version
+                  ? checked.version : undefined;
+                const progress = slug && harmonyProgress?.slug === slug ? harmonyProgress : null;
 
                 return (
                   <div key={skill.id} className="card skill-card" style={{ opacity: skill.enabled ? 1 : 0.6 }}>
@@ -867,35 +937,52 @@ export default function Skills({ onNavigateTab, embedded = false }: SkillsProps 
                           </p>
                         )}
                       </div>
-                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8, flexShrink: 0 }}>
-                        <label className="toggle">
-                          <input
-                            type="checkbox"
-                            checked={skill.enabled}
-                            onChange={(e) => handleToggle(skill.id, e.target.checked)}
-                          />
-                          <span className="toggle-slider" />
-                        </label>
-                        {canUninstall && (
-                          <button
-                            onClick={() => catalogEntry?.path && void openPath(catalogEntry.path).catch((error) => setError(String(error)))}
-                            disabled={!catalogEntry?.path}
-                            title={t("skills.openSkillFolder")}
-                            style={{ fontSize: 11, background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "2px 8px", color: "var(--text-muted)", cursor: "pointer" }}
-                          >
-                            {t("skills.openSkillFolder")}
-                          </button>
-                        )}
-                        {canUninstall && (
-                          <button
-                            onClick={() => handleUninstall(skill.name)}
-                            style={{ fontSize: 11, background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "2px 8px", color: "var(--text-muted)", cursor: "pointer" }}
-                          >
-                            {t("skills.uninstallBtn")}
-                          </button>
-                        )}
-                      </div>
+                      <label className="toggle" style={{ flexShrink: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={skill.enabled}
+                          disabled={busy}
+                          aria-label={skill.name}
+                          onChange={(e) => handleToggle(skill.id, e.target.checked)}
+                        />
+                        <span className="toggle-slider" />
+                      </label>
                     </div>
+                    {canManage && (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                        <button className="btn btn-secondary" style={installedActionStyle} disabled={busy}
+                          onClick={() => void openPath(catalogEntry.path).catch((error) => setError(String(error)))}>
+                          {t("skills.openSkillFolder")}
+                        </button>
+                        <button className="btn btn-secondary" style={installedActionStyle} disabled={busy}
+                          title={t("skills.initializeTitle")}
+                          onClick={() => void initializeInstalled(skill.id, skill.name)}>
+                          {t(action === "initialize" ? "skills.initializing" : "skills.initializeBtn")}
+                        </button>
+                        {slug && (
+                          <button className="btn btn-secondary" style={installedActionStyle} disabled={busy}
+                            onClick={() => void checkMarketUpdate(catalogEntry)}>
+                            {t(action === "check" ? "skills.marketChecking" : "skills.marketCheckBtn")}
+                          </button>
+                        )}
+                        {slug && updateVersion && (
+                          <button className="btn btn-primary" style={{ ...installedActionStyle, overflowWrap: "anywhere" }} disabled={busy}
+                            onClick={() => void handleHarmonyInstall(slug, { skillId: skill.id, expectedVersion: updateVersion })}>
+                            {t("skills.marketUpdateTo", { version: updateVersion })}
+                          </button>
+                        )}
+                        <button className="btn btn-secondary" style={installedActionStyle} disabled={busy}
+                          onClick={() => setUninstallTarget({ id: skill.id, name: skill.name })}>
+                          {t("skills.uninstallBtn")}
+                        </button>
+                      </div>
+                    )}
+                    {progress && (
+                      <progress
+                        aria-label={t(progress.phase === "installing" ? "skills.installing" : "skills.downloading")}
+                        value={progress.percent || undefined} max={100} style={{ width: "100%", marginTop: 8 }}
+                      />
+                    )}
                   </div>
                 );
               })}
@@ -1423,9 +1510,9 @@ export default function Skills({ onNavigateTab, embedded = false }: SkillsProps 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 12 }}>
               {harmonyResults.map((skill) => {
                 const isInstalling = harmonyInstalling === skill.slug;
-                const installed = catalog.find((item) => item.market_id === skill.slug)
-                  ?? catalogByName[skill.name.toLowerCase()];
-                const upToDate = !!installed && (installed.market_version ?? installed.version) === skill.version;
+                const installed = catalog.find((item) => item.market_id === skill.slug);
+                const version = concreteMarketVersion(skill.version);
+                const upToDate = !!installed && !!version && concreteMarketVersion(installed.market_version) === version;
                 const progress = harmonyProgress?.slug === skill.slug ? harmonyProgress : null;
                 return (
                   <div key={skill.slug} className="card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -1447,8 +1534,9 @@ export default function Skills({ onNavigateTab, embedded = false }: SkillsProps 
                       </div>
                       <button
                         className="btn btn-primary"
-                        onClick={() => handleHarmonyInstall(skill)}
-                        disabled={isInstalling || upToDate}
+                        onClick={() => void handleHarmonyInstall(skill.slug, installed && version
+                          ? { skillId: installed.skill_id, expectedVersion: version } : undefined)}
+                        disabled={!!harmonyInstalling || !!installedAction || upToDate || (!!installed && !version)}
                         style={{ flexShrink: 0, fontSize: 12, padding: "4px 12px" }}
                       >
                         {isInstalling ? t("skills.installing") : upToDate ? t("skills.installed") : installed ? t("skills.updateBtn") : t("skills.installBtn")}

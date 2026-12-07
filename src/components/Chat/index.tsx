@@ -48,6 +48,7 @@ import SiriFluidOrb from "./SiriFluidOrb";
 import ModelUsageFooter from "./ModelUsageFooter";
 import ConversationContextMenu, { type ConversationMenuAction } from "./ConversationContextMenu";
 import { artifactFileActions, canUseFileMenu, type OpenArtifactMenu } from "./artifactFileMenu";
+import HarvisChatJobs from "./HarvisChatJobs";
 import WorkbenchPanel, { type WorkbenchBrowserTarget } from "./WorkbenchPanel";
 import { supportsNativeWorkbenchBrowser } from "./workbenchBrowserBridge";
 import { useWindowsWorkbenchWindow } from "./useWindowsWorkbenchWindow";
@@ -3213,6 +3214,9 @@ export default function Chat({ visible = true, displayName, onNavigateTab, sideb
                 </div>
               )}
 
+              {displaySessionId && (
+                <HarvisChatJobs sessionId={displaySessionId} onOpen={openArtifactInWorkbench} onOpenUrl={openBrowserInWorkbench} />
+              )}
               <div ref={messagesEndRef} />
             </div>
 

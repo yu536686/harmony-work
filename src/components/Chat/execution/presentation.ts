@@ -41,7 +41,96 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   memory_delete: "删除长期记忆",
   ask_user: "等待你的确认",
   chat_ui: "交互卡片",
+  harvis_image_generate: "Harvis 创作图片",
+  harvis_music_generate: "Harvis 创作音乐",
+  harvis_video_generate: "Harvis 创作视频",
+  harvis_job_status: "查询 Harvis 创作进度",
+  harvis_save_result: "保存 Harvis 创作成品",
 };
+
+const HARVIS_RUNNING_HEADLINES: Record<string, string> = {
+  harvis_image_generate: "Harvis 正在创作图片",
+  harvis_music_generate: "Harvis 正在创作音乐",
+  harvis_video_generate: "Harvis 正在创作视频",
+  harvis_job_status: "正在查询 Harvis 创作进度",
+  harvis_save_result: "正在保存 Harvis 创作成品",
+};
+
+const HARVIS_CANVAS_LABELS: Record<string, string> = {
+  television: "横屏",
+  vertical: "竖屏",
+  "store-poster": "门店海报",
+  "phone-fullscreen": "手机全屏",
+  custom: "自定义尺寸",
+};
+
+function unwrapToolArguments(input: unknown, fallbackSummary?: string): Record<string, unknown> | null {
+  let obj: Record<string, unknown> | null = null;
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    obj = input as Record<string, unknown>;
+  } else if (typeof input === "string" && input.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(input);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // ignore non-JSON strings
+    }
+  }
+  if (!obj && fallbackSummary && fallbackSummary.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(fallbackSummary);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!obj) return null;
+  const nested = obj["arguments"];
+  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    return nested as Record<string, unknown>;
+  }
+  return obj;
+}
+
+function summarizeHarvisDetail(name: string, input: unknown, fallbackSummary = ""): string {
+  const args = unwrapToolArguments(input, fallbackSummary);
+  if (!args) {
+    return fallbackSummary && !fallbackSummary.trim().startsWith("{")
+      ? truncatePreview(fallbackSummary, 52)
+      : "";
+  }
+  const parts: string[] = [];
+  if (name === "harvis_image_generate") {
+    const hasRefs =
+      (Array.isArray(args["reference_paths"]) && args["reference_paths"].length > 0) ||
+      (Array.isArray(args["reference_urls"]) && args["reference_urls"].length > 0);
+    if (hasRefs) parts.push("图生图");
+    const preset = typeof args["canvas_preset"] === "string" ? HARVIS_CANVAS_LABELS[args["canvas_preset"]] : undefined;
+    if (preset) parts.push(preset);
+    if (typeof args["prompt"] === "string" && args["prompt"].trim()) {
+      parts.push(args["prompt"].trim());
+    }
+  } else if (name === "harvis_music_generate") {
+    if (typeof args["title"] === "string" && args["title"].trim()) {
+      parts.push(args["title"].trim());
+    }
+    if (typeof args["prompt"] === "string" && args["prompt"].trim()) {
+      parts.push(args["prompt"].trim());
+    }
+  } else if (name === "harvis_video_generate") {
+    if (typeof args["prompt"] === "string" && args["prompt"].trim()) {
+      parts.push(args["prompt"].trim());
+    }
+  } else if (typeof args["job_id"] === "string" && args["job_id"].trim()) {
+    parts.push(args["job_id"].trim());
+  }
+  const joined = parts.join(" · ");
+  return joined ? redactSensitiveText(truncatePreview(joined, 56)) : "";
+}
 
 /** 工具名 → 中文动作名；未知工具原样返回。 */
 export function toolDisplayName(name: string): string {
@@ -107,6 +196,8 @@ export function summarizeToolInput(name: string, input: unknown): string {
     raw = [record["action"], record["media_dir"] ?? record["project_id"]].filter(Boolean).join(" ");
   } else if (name === "screen_capture") {
     raw = String(record["mode"] ?? "fullscreen");
+  } else if (name.startsWith("harvis_")) {
+    return summarizeHarvisDetail(name, input);
   } else {
     raw = Object.entries(record)
       .slice(0, 2)
@@ -303,6 +394,8 @@ export function formatHumanStep(step: ExecutionStep): HumanStepPresentation {
   } else if (step.name === "ask_user") {
     action = "等待你的确认";
     detail = "";
+  } else if (step.name.startsWith("harvis_")) {
+    detail = summarizeHarvisDetail(step.name, step.input, rawSummary);
   } else {
     detail = !isNoisyOutputSummary(rawSummary) ? rawSummary : "";
   }
@@ -310,7 +403,9 @@ export function formatHumanStep(step: ExecutionStep): HumanStepPresentation {
   let headline: string;
   switch (step.state) {
     case "running":
-      headline = action.startsWith("正在") ? action : `正在${action}`;
+      headline =
+        HARVIS_RUNNING_HEADLINES[step.name] ??
+        (action.startsWith("正在") ? action : `正在${action}`);
       break;
     case "awaiting_approval":
       headline = `等待确认：${action}`;
@@ -367,6 +462,11 @@ const STAGE_BUCKET_MAP: Record<string, string> = {
   生成办公文档: "生成并保存交付成果",
   写入文件: "编辑与保存文件",
   编辑文件: "编辑与保存文件",
+  "Harvis 创作图片": "Harvis 创作图片",
+  "Harvis 创作音乐": "Harvis 创作音乐",
+  "Harvis 创作视频": "Harvis 创作视频",
+  "查询 Harvis 创作进度": "跟进 Harvis 创作进度",
+  "保存 Harvis 创作成品": "保存 Harvis 创作成品",
 };
 
 /**

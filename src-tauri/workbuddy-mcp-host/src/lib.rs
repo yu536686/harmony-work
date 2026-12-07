@@ -1019,8 +1019,14 @@ mod tests {
         assert!(names.contains(&"spreadsheet_artifact"));
         assert!(names.contains(&"harvis_image_generate"));
         assert!(names.contains(&"harvis_music_generate"));
-        assert!(names.contains(&"harvis_job_status"));
-        assert!(names.contains(&"harvis_save_result"));
+        if cfg!(windows) {
+            assert!(names.contains(&"harvis_video_generate"));
+            assert!(!names.contains(&"harvis_job_status"));
+            assert!(!names.contains(&"harvis_save_result"));
+        } else {
+            assert!(names.contains(&"harvis_job_status"));
+            assert!(names.contains(&"harvis_save_result"));
+        }
         assert!(names.contains(&"harmony_web_search"));
         assert!(names.contains(&"skill_market_search"));
         assert!(names.contains(&"skill_install"));

@@ -183,13 +183,27 @@ fn runtime_regression_custom_responses_is_supported_but_messages_protocol_is_not
 
 #[test]
 fn runtime_regression_provider_matrix_matches_the_main_ui_contract() {
+    let expected = if cfg!(windows) {
+        &["openai", "harmony", "custom", "deepseek"][..]
+    } else {
+        &["openai", "harmony", "custom"][..]
+    };
     assert_eq!(
         crate::codex_runtime::config::RESPONSES_PROVIDER_IDS,
-        &["openai", "harmony", "custom"]
+        expected
     );
     let mut settings = crate::store::Settings::default();
+    settings.provider = "deepseek".into();
+    settings.model = "deepseek-flash".into();
+    if cfg!(windows) {
+        assert_eq!(
+            resolve_model_selection(&settings, None, None, None).unwrap(),
+            ("deepseek".into(), "deepseek-flash".into()),
+        );
+    } else {
+        assert!(resolve_model_selection(&settings, None, None, None).is_err());
+    }
     for unsupported in [
-        "deepseek",
         "anthropic",
         "qwen",
         "kimi",

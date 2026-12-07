@@ -1045,6 +1045,9 @@ fn run_impl() {
                 });
             }
 
+            #[cfg(windows)]
+            commands::harvis_jobs::start_worker(state.clone());
+
 
             {
                 let ask_user_app = app_handle.clone();
@@ -1547,6 +1550,11 @@ fn run_impl() {
             commands::harvis_generate::harvis_query_task_content,
             commands::harvis_generate::harvis_save_result,
             commands::harvis_generate::harvis_preview_result,
+            commands::harvis_jobs::harvis_account_options,
+            commands::harvis_jobs::harvis_set_model,
+            commands::harvis_jobs::windows_harvis_jobs,
+            commands::harvis_jobs::windows_harvis_feedback,
+            commands::harvis_jobs::windows_harvis_save_to_workspace,
             // harmony cut/
             commands::harmony_cut::harmony_cut_health,
             commands::harmony_cut::harmony_cut_start_service,

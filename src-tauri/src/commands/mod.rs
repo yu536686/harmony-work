@@ -22,6 +22,7 @@ pub mod artifact_preview;
 pub mod chat;
 pub mod config;
 pub mod harvis_generate;
+pub mod harvis_jobs;
 pub mod harmony_cut;
 pub mod ide;
 pub mod journal;

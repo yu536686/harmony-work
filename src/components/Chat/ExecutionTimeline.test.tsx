@@ -201,4 +201,49 @@ describe("ExecutionTimeline", () => {
 
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("将 Harvis 工具步骤中文化并隐藏原始 MCP JSON 包装", async () => {
+    render(
+      <ExecutionTimeline
+        model={model({
+          state: "running",
+          plan: [],
+          steps: [
+            {
+              id: "h1",
+              kind: "tool",
+              name: "harvis_image_generate",
+              state: "running",
+              summary: '{"appContext":null,"arguments":{"canvas_preset":"store-poster","prompt":"极简主义腕表海报","reference_paths":["C:/watch.png"]}}',
+              input: {
+                appContext: null,
+                arguments: {
+                  canvas_preset: "store-poster",
+                  prompt: "极简主义腕表海报",
+                  reference_paths: ["C:/watch.png"],
+                },
+              },
+              expanded: false,
+            },
+            {
+              id: "h2",
+              kind: "tool",
+              name: "harvis_music_generate",
+              state: "completed",
+              summary: "",
+              input: { arguments: { title: "品牌 BGM", prompt: "luxury piano" } },
+              expanded: false,
+            },
+          ],
+        })}
+        onToggleStep={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Harvis 正在创作图片")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "展开全部执行步骤" }));
+    expect(screen.getByText("Harvis 创作音乐")).toBeVisible();
+    expect(screen.getAllByText(/图生图 · 门店海报 · 极简主义腕表海报/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/appContext/)).not.toBeInTheDocument();
+  });
 });

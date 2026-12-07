@@ -399,6 +399,35 @@ pub async fn marketing_me() -> Result<Value, String> {
     json_or_error(resp, "Marketing me").await
 }
 
+pub(crate) async fn active_harvis_account() -> Result<(u64, String), String> {
+    let (generation, cookie) = cookie_snapshot().await;
+    if cookie.is_none() {
+        return Err("请先登录 Harmony 账号。".into());
+    }
+    let response = marketing_me().await.map_err(|_| "暂时无法验证 Harmony 账号，请重新登录或检查网络。".to_string())?;
+    ensure_current_session(generation)?;
+    let user = response.get("user").ok_or("未找到登录的 Harmony 账号。")?;
+    match user.get("approvalStatus").and_then(Value::as_str) {
+        Some("active") => (),
+        Some("pending") => return Err("Harmony 账号尚未激活。".into()),
+        _ => return Err("Harmony 账号不可用，请联系管理员。".into()),
+    }
+    let owner = user.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).ok_or("账户标识不可用。")?;
+    Ok((generation, owner.to_string()))
+}
+
+pub(crate) async fn active_harvis_credentials() -> Result<(u64, String, String), String> {
+    let (generation, owner) = active_harvis_account().await?;
+    let (_, cookie) = cookie_snapshot().await;
+    ensure_current_session(generation)?;
+    let result = fetch_marketing_json_optional("/api/gateway/credentials", &cookie, generation).await;
+    ensure_current_session(generation)?;
+    let key = result.as_ref().and_then(normalize_account_gateway_key)
+        .filter(|key| !key.trim().is_empty())
+        .ok_or("暂时无法获取账号的个人 Harmony API Key，请重试；仍失败请联系管理员。")?;
+    Ok((generation, owner, key))
+}
+
 #[tauri::command]
 pub async fn marketing_asset_summary() -> Result<Value, String> {
     marketing_get_json("/api/assets/summary", Vec::new()).await
@@ -779,6 +808,167 @@ pub async fn marketing_creative_admin_upsert_music_business_line(
     marketing_post_json("/api/admin/creative/music/business-lines", request).await
 }
 
+async fn upload_creative_reference_bytes(
+    file_name: &str,
+    media_type: &str,
+    bytes: Vec<u8>,
+    expected_generation: Option<u64>,
+) -> Result<Value, String> {
+    if bytes.is_empty() || bytes.len() > 20 * 1024 * 1024 {
+        return Err("Reference image must be between 1 byte and 20MB".to_string());
+    }
+    let part = Part::bytes(bytes)
+        .file_name(safe_file_name(file_name))
+        .mime_str(media_type)
+        .map_err(|e| format!("Invalid reference image media type: {e}"))?;
+    let form = Form::new().part("referenceImage", part);
+    let client = marketing_client()?;
+    let url = format!("{}/api/creative/reference-images", marketing_base_url());
+    let (generation, cookie) = cookie_snapshot().await;
+    if let Some(expected) = expected_generation {
+        if generation != expected {
+            return Err("营销工作台账号已切换，请重新提交参考图。".to_string());
+        }
+    }
+    let req = with_cookie(client.post(url).multipart(form), &cookie);
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Reference image upload failed: {e}"))?;
+    store_response_cookie(&resp, generation).await?;
+    let status = resp.status();
+    if !status.is_success() {
+        let code = status.as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        if code == 413 {
+            return Err("参考图文件过大，超出服务端上传限制，请压缩图片后重试。".to_string());
+        }
+        if code == 401 || code == 403 {
+            return Err("营销工作台登录状态已失效，请重新登录后再试。".to_string());
+        }
+        if let Ok(json) = serde_json::from_str::<Value>(&body) {
+            if let Some(msg) = json
+                .get("error")
+                .or_else(|| json.get("message"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Err(format!("参考图上传失败：{msg}"));
+            }
+        }
+        let lower = body.to_ascii_lowercase();
+        if lower.contains("<html") || lower.contains("<!doctype") {
+            return Err(format!("参考图上传失败（服务端返回 HTTP {code}），请稍后重试。"));
+        }
+        let detail = body.trim();
+        return Err(if detail.is_empty() {
+            format!("参考图上传失败（HTTP {code}）。")
+        } else {
+            format!("参考图上传失败（HTTP {code}）：{}", detail.chars().take(180).collect::<String>())
+        });
+    }
+    json_or_error(resp, "Reference image upload").await
+}
+
+pub(crate) fn normalize_local_reference_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim().trim_matches('"');
+    let without_file = if let Some(rest) = trimmed
+        .strip_prefix("file:///")
+        .or_else(|| trimmed.strip_prefix("FILE:///"))
+    {
+        let decoded = urlencoding::decode(rest)
+            .map(|value| value.into_owned())
+            .unwrap_or_else(|_| rest.to_string());
+        if cfg!(windows) {
+            decoded.replace('/', "\\")
+        } else {
+            format!("/{decoded}")
+        }
+    } else {
+        trimmed.to_string()
+    };
+    let cleaned = without_file
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&without_file);
+    PathBuf::from(cleaned)
+}
+
+pub(crate) fn detect_reference_image_mime(bytes: &[u8], path: &Path) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => Some("image/png"),
+        Some("jpg" | "jpeg") => Some("image/jpeg"),
+        Some("webp") => Some("image/webp"),
+        Some("gif") => Some("image/gif"),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+pub(crate) async fn upload_creative_reference_file(
+    raw_path: &str,
+    expected_generation: u64,
+) -> Result<String, String> {
+    ensure_current_session(expected_generation)?;
+    let path = normalize_local_reference_path(raw_path);
+    let metadata = tokio::fs::metadata(&path)
+        .await
+        .map_err(|_| format!("无法读取参考图文件：{}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!("参考图路径不是有效文件：{}", path.display()));
+    }
+    if metadata.len() == 0 || metadata.len() > 20 * 1024 * 1024 {
+        return Err(format!(
+            "参考图 {} 大小需在 1 字节至 20MB 之间。",
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("image")
+        ));
+    }
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|e| format!("读取参考图失败：{e}"))?;
+    let media_type = detect_reference_image_mime(&bytes, &path)
+        .ok_or_else(|| "参考图仅支持 PNG、JPG、WEBP 或 GIF 格式。".to_string())?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("reference.png");
+    let response = upload_creative_reference_bytes(
+        file_name,
+        media_type,
+        bytes,
+        Some(expected_generation),
+    )
+    .await?;
+    ensure_current_session(expected_generation)?;
+    let reference_url = response
+        .get("referenceUrl")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "参考图服务未返回可访问地址，请联系管理员更新服务。".to_string())?;
+    Ok(crate::service_urls::migrate_public_service_url(reference_url))
+}
+
 #[tauri::command]
 pub async fn marketing_creative_upload_reference(
     request: MarketingCreativeReferenceUploadRequest,
@@ -786,24 +976,7 @@ pub async fn marketing_creative_upload_reference(
     let bytes = BASE64_STANDARD
         .decode(request.data_base64.as_bytes())
         .map_err(|e| format!("Invalid reference image data: {e}"))?;
-    if bytes.is_empty() || bytes.len() > 20 * 1024 * 1024 {
-        return Err("Reference image must be between 1 byte and 20MB".to_string());
-    }
-    let part = Part::bytes(bytes)
-        .file_name(safe_file_name(&request.file_name))
-        .mime_str(&request.media_type)
-        .map_err(|e| format!("Invalid reference image media type: {e}"))?;
-    let form = Form::new().part("referenceImage", part);
-    let client = marketing_client()?;
-    let url = format!("{}/api/creative/reference-images", marketing_base_url());
-    let (generation, cookie) = cookie_snapshot().await;
-    let req = with_cookie(client.post(url).multipart(form), &cookie);
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| format!("Reference image upload failed: {e}"))?;
-    store_response_cookie(&resp, generation).await?;
-    json_or_error(resp, "Reference image upload").await
+    upload_creative_reference_bytes(&request.file_name, &request.media_type, bytes, None).await
 }
 
 async fn marketing_transfer_ticket() -> Result<Value, String> {
@@ -1307,5 +1480,25 @@ mod tests {
             Some("sk-123")
         );
         assert_eq!(serialized.get("usage"), Some(&Value::Null));
+    }
+
+    #[test]
+    fn normalizes_windows_extended_and_file_uri_reference_paths() {
+        use super::{detect_reference_image_mime, normalize_local_reference_path};
+        use std::path::{Path, PathBuf};
+        let stripped = normalize_local_reference_path(r"\\?\C:\Users\yu536\watch.png");
+        assert_eq!(stripped, PathBuf::from(r"C:\Users\yu536\watch.png"));
+        let decoded = normalize_local_reference_path("file:///C:/Users/yu536/%E6%AC%A7%E7%B1%B3%E8%8C%84.png");
+        if cfg!(windows) {
+            assert_eq!(decoded, PathBuf::from(r"C:\Users\yu536\欧米茄.png"));
+        }
+        assert_eq!(
+            detect_reference_image_mime(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A], Path::new("x.bin")),
+            Some("image/png")
+        );
+        assert_eq!(
+            detect_reference_image_mime(b"plain-text", Path::new("notes.txt")),
+            None
+        );
     }
 }

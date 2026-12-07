@@ -726,6 +726,8 @@ impl CodexRuntimeState {
             std::fs::write(&config_path, merged_config)
                 .map_err(CodexRuntimeStateError::PrepareConfig)?;
         }
+        #[cfg(windows)]
+        crate::skills::loader::sync_codex_harvis_skills(&codex_home);
         Ok(Self {
             process: Arc::new(Mutex::new(None)),
             sessions: Arc::new(CodexSessionMapStore::open(
@@ -1019,6 +1021,8 @@ impl CodexRuntimeState {
         );
         *process = Some(Arc::clone(&launched));
         drop(process);
+        #[cfg(windows)]
+        crate::skills::loader::sync_codex_harvis_skills(&self.codex_home);
         self.spawn_event_dispatcher(Arc::clone(&launched));
         Ok(launched)
     }
@@ -1130,6 +1134,8 @@ impl CodexRuntimeState {
             active.process_id = Some(process.id());
         }
         check_turn_cancellation(cancellation)?;
+        #[cfg(windows)]
+        crate::skills::loader::sync_codex_harvis_skills(&self.codex_home);
         let client = process.client();
         let existing = self.sessions.get(workbuddy_session_id)?;
         let thread_id = if let Some(binding) = existing {
@@ -3239,6 +3245,10 @@ pub async fn codex_chat_send(
     developer_instructions.push_str(
         "\n任务规划规范：对于需要 3 个及以上工具步骤的复杂任务，先调用 WorkBuddy MCP 的 update_task_plan 工具输出 3-6 条简洁明了的中文阶段计划（每条 8-20 字，说明该阶段目标），并在推进各阶段时再次调用 update_task_plan 更新状态（in_progress / completed）；简单单步问答或单次查询无需调用。",
     );
+    #[cfg(windows)]
+    developer_instructions.push_str(
+        "\nHarvis AI 创作规范：当用户要求生成或基于参考图创作图片、海报、视觉图、背景音乐/BGM 或视频时，必须优先使用 WorkBuddy MCP 的 Harvis 工具（harvis_image_generate / harvis_music_generate / harvis_video_generate），不要自行改用 HTML/CSS 浏览器截图或本地脚本替代 AI 生图。若工具尚未加载，立即调用 tool_search 搜索 \"harvis_image_generate\"、\"harvis_music_generate\" 或 \"harvis_video_generate\"。图片支持文生图，也支持将用户附加的本地图片绝对路径直接传入 reference_paths（最多 4 张）走与 Harvis 创作页一致的参考图上传链路进行图生图。每个创作请求仅提交一次，提交后客户端会在当前会话框内展示带动画的「Harvis 创作」进度条卡片并在后台交付成品。",
+    );
     let _ = persona_koi_id;
     let _ = clear_plan;
     let options = CodexTurnOptions {
@@ -3257,6 +3267,16 @@ pub async fn codex_chat_send(
     let delivery_started_at = SystemTime::now();
     let workspace_artifacts_before = snapshot_workspace_artifacts(&options.workspace_root);
     let workspace_root_for_artifact_discovery = options.workspace_root.clone();
+    #[cfg(windows)]
+    let harvis_workspace = if options.sandbox_mode != CodexSandboxMode::ReadOnly {
+        Path::new(&options.workspace_root).canonicalize().ok()
+    } else {
+        None
+    };
+    #[cfg(windows)]
+    let harvis_requires_save_approval = options.confirm_file_writes;
+    #[cfg(windows)]
+    let (harvis_account_generation, _) = crate::commands::marketing::cookie_snapshot().await;
     check_turn_cancellation(&cancellation).map_err(|error| error.to_string())?;
     if is_mobile_shared {
         crate::commands::mobile_bridge::prepare_desktop_send(&app_state, &session_id, &visible_content).await?;
@@ -3364,6 +3384,11 @@ pub async fn codex_chat_send(
                 is_error: false,
             } = &event
             {
+                #[cfg(windows)]
+                crate::commands::harvis_jobs::enqueue_chat(
+                    app_state.clone(), session_id.clone(), &history_turn_id, name, result,
+                    harvis_workspace.clone(), harvis_requires_save_approval, harvis_account_generation,
+                );
                 for candidate in extract_artifact_candidates(result) {
                     let artifact = {
                         let db = app_state.db.lock().await;

@@ -4,7 +4,7 @@ param(
   [switch]$SkipDownload,
   [switch]$SkipTauriBuild,
   [string]$InnerInstaller,
-  [string]$Version = "2.2.0"
+  [string]$Version = "2.2.1-rc4"
 )
 
 $ErrorActionPreference = "Stop"

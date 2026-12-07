@@ -16,11 +16,11 @@ pub(crate) fn handles(name: &str) -> bool {
             | "harvis_music_generate"
             | "harvis_job_status"
             | "harvis_save_result"
-    )
+    ) || (cfg!(windows) && name == "harvis_video_generate")
 }
 
 pub(crate) fn tool_definitions() -> Vec<Value> {
-    vec![
+    let mut tools = vec![
         json!({
             "name":"harvis_image_generate",
             "description":"Submit an image task through the user's Harmony API key and return its resumable task ID immediately. Poll with harvis_job_status. Text-to-image requires only a prompt; reference_urls enable image-to-image.",
@@ -30,8 +30,9 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
                     "canvas_preset":{"type":"string","enum":["television","vertical","store-poster","phone-fullscreen","custom"],"default":"vertical"},
                     "output_width":{"type":"integer","minimum":256,"maximum":4096},
                     "output_height":{"type":"integer","minimum":256,"maximum":4096},
-                    "reference_urls":{"type":"array","items":{"type":"string"}},
-                    "reference_ids":{"type":"array","items":{"type":"string"},"description":"Legacy portal reference IDs are not usable with Harmony Responses; provide public reference_urls instead."}
+                    "reference_urls":{"type":"array","items":{"type":"string"},"maxItems":4,"description":"Optional public HTTPS reference image URLs for image-to-image (up to 4 total with reference_paths)."},
+                    "reference_paths":{"type":"array","items":{"type":"string"},"maxItems":4,"description":"Optional local absolute image file paths (PNG/JPG/WEBP/GIF, up to 4 total with reference_urls) for image-to-image generation, such as attached workspace images."},
+                    "reference_ids":{"type":"array","items":{"type":"string"},"description":"Legacy portal reference IDs are not usable with Harmony Responses; provide reference_paths or public reference_urls instead."}
                 },"required":["prompt"],"additionalProperties":false
             },
             "annotations":{"title":"Harvis 图片生成","readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true}
@@ -69,10 +70,43 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
             },
             "annotations":{"title":"保存 Harvis 成品","readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true}
         }),
-    ]
+    ];
+    if cfg!(windows) {
+        tools.truncate(2);
+        tools[0]["description"] = json!("Generate or edit images, posters, product visuals, and image-to-image variations via Harvis. Supports text-to-image (prompt only) and image-to-image with local attached file paths via reference_paths (up to 4 PNG/JPG/WEBP/GIF files) or public reference_urls. Queues the task in Harmony Work using the signed-in Harmony account's selected image model, displays an animated Harvis progress card in chat, and delivers the final image automatically. Do not submit again to check status.");
+        tools[1]["description"] = json!("Generate instrumental music or background music (BGM) via Harvis. Queues the task in Harmony Work using the signed-in Harmony account's selected music model, displays an animated Harvis progress card in chat, and delivers the final audio automatically. Do not submit again to check status.");
+        tools.push(json!({
+            "name": "harvis_video_generate",
+            "description": "Generate a video via Harvis using the signed-in Harmony account's configured video model. Queues the task in Harmony Work, displays an animated Harvis progress card in chat, and delivers the final video automatically. Do not submit again to check status.",
+            "inputSchema": { "type":"object","properties":{"prompt":{"type":"string","minLength":1}},
+                "required":["prompt"],"additionalProperties":false },
+            "annotations":{"title":"Harvis 视频生成","readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true}
+        }));
+    }
+    tools
 }
 
 pub(crate) async fn call(context: &HostContext, name: &str, arguments: &Value) -> Result<Value> {
+    if cfg!(windows) {
+        if serde_json::to_vec(arguments)?.len() > 7_500 {
+            return Err(anyhow!("创作请求过长，请缩短提示词并使用参考图链接。"));
+        }
+        let kind = match name {
+            "harvis_image_generate" => { normalize_image_request(arguments)?; "image" }
+            "harvis_music_generate" => { normalize_music_request(arguments)?; "music" }
+            "harvis_video_generate" => { required_string(arguments, "prompt")?; "video" }
+            "harvis_job_status" | "harvis_save_result" => {
+                return Err(anyhow!("Windows 客户端现在会在会话任务卡中更新进度并交付成品，无需另外调用此工具。"))
+            }
+            _ => return Err(anyhow!("unknown Harvis tool: {name}")),
+        };
+        return mcp_success(json!({
+            "desktop_action": "enqueue_harvis",
+            "job_id": uuid::Uuid::new_v4().to_string(),
+            "kind": kind,
+            "message": "已提交至 Harvis 后台创作队列，客户端已在当前会话框内展示动画进度卡片并会在完成后自动交付成品；请告知用户正在生成，不要重复提交或改用其他方式替代。"
+        }));
+    }
     match name {
         "harvis_image_generate" => {
             let request = normalize_image_request(arguments)?;
@@ -448,16 +482,19 @@ fn normalize_image_request(input: &Value) -> Result<Value> {
             "Harmony 创作需要 reference_urls，旧素材 ID 不能直接作为参考图地址"
         ));
     }
-    let references = input
-        .get("reference_urls")
-        .and_then(Value::as_array)
-        .filter(|items| !items.is_empty())
-        .cloned();
+    let references = parse_string_list(input, "reference_urls")?;
+    let reference_paths = parse_string_list(input, "reference_paths")?;
+    let total_refs = references.as_ref().map_or(0, Vec::len)
+        + reference_paths.as_ref().map_or(0, Vec::len);
+    if total_refs > 4 {
+        return Err(anyhow!("最多可使用 4 张参考图"));
+    }
+    let has_references = total_refs > 0;
     Ok(compact_object([
         (
             "mode",
             Some(Value::String(
-                if references.is_some() {
+                if has_references {
                     "image"
                 } else {
                     "text"
@@ -475,7 +512,34 @@ fn normalize_image_request(input: &Value) -> Result<Value> {
         ("outputWidth", input.get("output_width").cloned()),
         ("outputHeight", input.get("output_height").cloned()),
         ("referenceUrls", references.map(Value::Array)),
+        ("referencePaths", reference_paths.map(Value::Array)),
     ]))
+}
+
+fn parse_string_list(input: &Value, key: &str) -> Result<Option<Vec<Value>>> {
+    let Some(raw) = input.get(key) else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let items = raw
+        .as_array()
+        .ok_or_else(|| anyhow!("{key} 必须是字符串数组"))?;
+    let mut cleaned = Vec::new();
+    for item in items {
+        let value = item
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow!("{key} 中的每一项都必须是非空字符串"))?;
+        cleaned.push(Value::String(value.to_string()));
+    }
+    if cleaned.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(cleaned))
+    }
 }
 
 fn normalize_music_request(input: &Value) -> Result<Value> {
@@ -819,6 +883,48 @@ mod tests {
         assert_eq!(request["mode"], "text");
         assert_eq!(request["canvasPreset"], "vertical");
         assert!(request.get("referenceUrls").is_none());
+        assert!(request.get("referencePaths").is_none());
+    }
+
+    #[test]
+    fn image_request_accepts_local_reference_paths_and_enforces_limit() {
+        let request = normalize_image_request(&json!({
+            "prompt": "极简主义腕表产品海报",
+            "reference_paths": ["C:/Users/yu536/Desktop/watch.png"]
+        }))
+        .unwrap();
+        assert_eq!(request["mode"], "image");
+        assert_eq!(
+            request["referencePaths"],
+            json!(["C:/Users/yu536/Desktop/watch.png"])
+        );
+        assert!(normalize_image_request(&json!({
+            "prompt": "too many",
+            "reference_urls": ["https://a.example/1.png", "https://a.example/2.png"],
+            "reference_paths": ["C:/1.png", "C:/2.png", "C:/3.png"]
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn tool_descriptions_keep_distinct_creative_keywords() {
+        let defs = tool_definitions();
+        let by_name = |name: &str| {
+            defs.iter()
+                .find(|t| t["name"] == name)
+                .and_then(|t| t["description"].as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+        };
+        let image_desc = by_name("harvis_image_generate");
+        assert!(image_desc.contains("image") && image_desc.contains("reference_urls"));
+        let music_desc = by_name("harvis_music_generate");
+        assert!(music_desc.contains("music") && music_desc.contains("bgm"));
+        assert_ne!(image_desc, music_desc);
+        if cfg!(windows) {
+            assert!(image_desc.contains("poster") && image_desc.contains("reference_paths"));
+            assert!(by_name("harvis_video_generate").contains("video"));
+        }
     }
 
     #[test]

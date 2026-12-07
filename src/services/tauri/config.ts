@@ -304,6 +304,11 @@ export interface SkillCatalogItem {
   platform: string[];
 }
 
+export interface ScannedSkillCatalogItem extends SkillCatalogItem {
+  skill_id: string;
+  manageable: boolean;
+}
+
 export interface SkillCompatibilityCheck {
   compatible: boolean;
   issues: string[];
@@ -332,12 +337,15 @@ export const skillsApi = {
   list: () => invoke<{ skills: Skill[]; total: number }>("list_skills"),
   toggle: (skillId: string, enabled: boolean) =>
     invoke<void>("toggle_skill", { skillId, enabled }),
-  catalog: () => invoke<SkillCatalogItem[]>("scan_skill_catalog"),
+  catalog: () => invoke<ScannedSkillCatalogItem[]>("scan_skill_catalog"),
   install: (source: string) => invoke<SkillCatalogItem>("install_skill", { source }),
-  uninstall: (skillName: string) => invoke<void>("uninstall_skill", { skillName }),
+  uninstall: (skillName: string, skillId?: string) =>
+    invoke<void>("uninstall_skill", skillId ? { skillName, skillId } : { skillName }),
   checkCompat: (source: string) =>
     invoke<SkillCompatibilityCheck>("check_skill_compat", { source }),
   syncFromDisk: () => invoke<SyncSkillsResult>("sync_skills_from_disk"),
+  initialize: (initializeSkillId: string) =>
+    invoke<SyncSkillsResult>("sync_skills_from_disk", { initializeSkillId }),
   verifyRuntime: (id: string) =>
     invoke<SkillRuntimeVerification>("verify_skill_runtime", { id }),
 };
@@ -379,8 +387,10 @@ export const clawHubApi = {
 export const harmonyMarketApi = {
   search: (query: string, limit?: number) =>
     invoke<ClawHubSearchResult>("harmony_market_search", { query, limit }),
-  install: (slug: string) =>
-    invoke<SkillCatalogItem>("harmony_market_install", { slug }),
+  lookup: (slug: string) =>
+    invoke<ClawHubSearchResult>("harmony_market_search", { query: "", limit: 2, exactSlug: slug }),
+  install: (slug: string, update?: { skillId: string; expectedVersion: string }) =>
+    invoke<SkillCatalogItem>("harmony_market_install", { slug, ...update }),
 };
 
 // ---------------------------------------------------------------------------

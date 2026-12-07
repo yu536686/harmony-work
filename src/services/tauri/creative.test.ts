@@ -33,11 +33,11 @@ it("keeps image results when the music page saves its own tasks", () => {
 });
 
 describe("resolveCanvasRequest", () => {
-  it("maps a store poster to the supported 3:4 provider composition and exact archive size", () => {
+  it("keeps the original store poster aspect ratio at a gateway-supported render size", () => {
     expect(resolveCanvasRequest("store-poster")).toEqual({
       canvasPreset: "store-poster",
-      outputWidth: 420,
-      outputHeight: 592,
+      outputWidth: 1680,
+      outputHeight: 2368,
       providerRatio: "3:4"
     });
   });

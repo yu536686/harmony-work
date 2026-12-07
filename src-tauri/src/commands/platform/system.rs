@@ -1633,6 +1633,7 @@ pub async fn get_runtime_capabilities(
         "codex.exec",
         "harvis_image_generate",
         "harvis_music_generate",
+        "harvis_video_generate",
         "harvis_job_status",
         "harvis_save_result",
         "document_artifact",

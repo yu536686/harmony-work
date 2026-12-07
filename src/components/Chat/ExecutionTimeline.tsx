@@ -102,13 +102,17 @@ function formatInput(input: unknown): string {
   if (typeof input === "string") return input;
   if (!input || typeof input !== "object") return input == null ? "" : String(input);
   const record = input as Record<string, unknown>;
+  const target =
+    record["arguments"] && typeof record["arguments"] === "object" && !Array.isArray(record["arguments"])
+      ? (record["arguments"] as Record<string, unknown>)
+      : record;
   for (const key of ["command", "path", "query", "url"]) {
-    if (typeof record[key] === "string") return record[key] as string;
+    if (typeof target[key] === "string") return target[key] as string;
   }
   try {
-    return JSON.stringify(input, null, 2);
+    return JSON.stringify(target, null, 2);
   } catch {
-    return String(input);
+    return String(target);
   }
 }
 

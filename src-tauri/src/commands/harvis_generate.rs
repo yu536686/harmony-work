@@ -1,6 +1,6 @@
 //! Harmony media uses Responses background tasks, independently of the chat provider.
 use crate::service_urls::{HARMONY_API_BASE, HARMONY_SERVER};
-use crate::harvis_responses::{generation_body, media_url, task_result};
+use crate::harvis_responses::{generation_body, media_url, reported_progress, task_progress_id, task_result};
 use crate::store::{settings::Settings, AppState};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -27,6 +27,10 @@ async fn response_json(response: reqwest::Response) -> Result<Value, String> {
 }
 #[tauri::command]
 pub async fn harvis_generate(state: State<'_, AppState>, request: Value) -> Result<Value, String> {
+    #[cfg(windows)]
+    if matches!(value_str(&request, "kind"), Some("image" | "music" | "video")) {
+        return super::harvis_jobs::enqueue_page(&state, request).await;
+    }
     let settings = state.settings.lock().await.clone();
     let kind = value_str(&request, "kind").ok_or("缺少生成任务类型")?;
     let model = match kind {
@@ -52,8 +56,33 @@ async fn query_task(settings: &Settings, task_id: &str, kind: &str) -> Result<Va
             _ => return Err("旧图片任务没有可查询的异步 ID，请查看已有成品".into()),
         }
     };
-    let response = client()?.get(url).bearer_auth(harmony_api_key(settings)?).send().await.map_err(|e| e.to_string())?;
-    Ok(task_result(&response_json(response).await?, kind, task_id))
+    let api_key = harmony_api_key(settings)?;
+    let http = client()?;
+    let response = http.get(url).bearer_auth(&api_key).send().await.map_err(|e| e.to_string())?;
+    let payload = response_json(response).await?;
+    let mut result = task_result(&payload, kind, task_id);
+    if task_id.starts_with("resp_")
+        && matches!(result["status"].as_str(), Some("pending" | "processing"))
+        && result["progress"].is_null()
+    {
+        if let Some(gateway_task_id) = task_progress_id(&payload, task_id) {
+            if let Ok(task_resp) = http
+                .get(format!("{HARMONY_API_BASE}/tasks/{gateway_task_id}"))
+                .bearer_auth(&api_key)
+                .send()
+                .await
+            {
+                if task_resp.status().is_success() {
+                    if let Ok(task_payload) = task_resp.json::<Value>().await {
+                        if let Some(p) = reported_progress(&task_payload).filter(|&p| p > 0) {
+                            result["progress"] = json!(p.min(99));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(result)
 }
 #[tauri::command]
 pub async fn harvis_query_task(state: State<'_, AppState>, task_id: String, kind: String) -> Result<Value, String> {
@@ -105,6 +134,72 @@ async fn save_result(result_url: &str, target: &Path) -> Result<Value, String> {
         Ok(json!({"localPath": target.to_string_lossy(), "sizeBytes": size}))
     }.await;
     if result.is_err() { let _ = tokio::fs::remove_file(&temp).await; }
+    result
+}
+
+pub(super) async fn save_queued_media(
+    result_url: &str, directory: &Path, job_id: &str, expected: &str, generation: u64,
+) -> Result<std::path::PathBuf, String> {
+    const LIMIT: usize = 256 * 1024 * 1024;
+    let id = uuid::Uuid::parse_str(job_id).map_err(|_| "创作任务编号无效。")?;
+    let url = media_url(result_url).ok_or("成品地址不可用。")?;
+    let temp = directory.join(format!(".harvis-{}.part", uuid::Uuid::new_v4()));
+    let result = async {
+        let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&temp).await
+            .map_err(|e| format!("无法创建成品文件：{e}"))?;
+        let (mime, size) = if url.starts_with("data:") {
+            let (header, body) = url.split_once(',').ok_or("成品数据格式无效。")?;
+            let mime = header.strip_prefix("data:").and_then(|v| v.strip_suffix(";base64")).ok_or("成品数据格式无效。")?;
+            if body.len() > LIMIT * 4 / 3 + 4 { return Err("成品超过下载大小限制。".into()); }
+            let bytes = base64::engine::general_purpose::STANDARD.decode(body).map_err(|_| "成品无法解码。")?;
+            if bytes.len() > LIMIT { return Err("成品超过下载大小限制。".into()); }
+            file.write_all(&bytes).await.map_err(|e| e.to_string())?;
+            (mime.to_string(), bytes.len())
+        } else {
+            let mut response = client()?.get(&url).send().await.map_err(|_| "暂时无法下载 Harvis 成品。")?
+                .error_for_status().map_err(|_| "Harvis 成品地址已失效或不可用。")?;
+            let mime = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok())
+                .and_then(|v| v.split(';').next()).unwrap_or("").trim().to_ascii_lowercase();
+            if response.content_length().is_some_and(|n| n > LIMIT as u64) {
+                return Err("成品超过下载大小限制。".into());
+            }
+            let mut size = 0;
+            while let Some(chunk) = response.chunk().await.map_err(|_| "Harvis 成品下载中断。")? {
+                size += chunk.len();
+                if size > LIMIT { return Err("成品超过下载大小限制。".into()); }
+                file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            }
+            (mime, size)
+        };
+        if size == 0 { return Err("成品文件为空。".into()); }
+        let suffix = match (expected, mime.as_str()) {
+            ("image","image/png") => "png", ("image","image/jpeg") => "jpg",
+            ("image","image/webp") => "webp", ("image","image/gif") => "gif",
+            ("audio","audio/mpeg" | "audio/mp3") => "mp3",
+            ("audio","audio/wav" | "audio/x-wav") => "wav",
+            ("audio","audio/mp4" | "audio/x-m4a") => "m4a",
+            ("video","video/mp4") => "mp4", ("video","video/webm") => "webm",
+            _ => return Err("成品媒体类型不匹配，未保存到工作区。".into()),
+        };
+        file.sync_all().await.map_err(|e| e.to_string())?;
+        drop(file);
+        super::marketing::ensure_current_session(generation)?;
+        if directory.canonicalize().map_err(|e| e.to_string())? != directory {
+            return Err("工作区成品目录已变更，未保存文件。".into());
+        }
+        let target = directory.join(format!("Harvis-{id}.{suffix}"));
+        match tokio::fs::hard_link(&temp, &target).await {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !tokio::fs::symlink_metadata(&target).await.map_err(|e| e.to_string())?.is_file() {
+                    return Err("成品保存位置已被占用。".into());
+                }
+            }
+            Err(e) => return Err(format!("无法发布成品文件：{e}")),
+        }
+        Ok(target)
+    }.await;
+    let _ = tokio::fs::remove_file(temp).await;
     result
 }
 #[tauri::command]
@@ -175,9 +270,9 @@ mod regression_tests {
     }
     #[test]
     fn submit_uses_background_and_preserves_references() {
-        let body = generation_body("gpt-image-2", "image", &json!({"prompt":"test", "mode":"image", "referenceUrls":["https://cdn.example/ref.png"], "outputWidth":420, "outputHeight":592})).unwrap();
+        let body = generation_body("gpt-image-2", "image", &json!({"prompt":"test", "mode":"image", "referenceUrls":["https://cdn.example/ref.png"], "outputWidth":1184, "outputHeight":832})).unwrap();
         assert_eq!(body["background"], true);
-        assert_eq!(body["size"], "420x592");
+        assert_eq!(body["size"], "1184x832");
         assert_eq!(body["images"][0], "https://cdn.example/ref.png");
         assert!(generation_body("gpt-image-2", "image", &json!({"prompt":"test", "mode":"image"})).is_err());
         let music = generation_body("suno_music", "music", &json!({"prompt":"piano"})).unwrap();

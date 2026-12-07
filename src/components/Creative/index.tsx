@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { openPath } from "../../services/tauri/platform";
 import { save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 import { migratePublicServiceUrl } from "../../services/serviceUrls";
 import { extractHarvisResultUrl } from "./harvisRefresh";
 import { useHarvisTasks } from "./useHarvisTasks";
+import { supportsWindowsHarvisJobs } from "./useWindowsHarvisJobs";
+import HarvisProgress, { harvisPhaseLabel } from "./HarvisProgress";
 import { isCurrentMarketingSession } from "../../services/tauri/marketing";
 import {
   creativeApi,
@@ -64,10 +69,10 @@ const fallbackMusicConfig: MusicAssistantConfig = {
 };
 
 const canvasOptions = [
-  { id: "television", title: "电视屏幕", detail: "16:9" },
-  { id: "vertical", title: "竖屏", detail: "9:16" },
-  { id: "store-poster", title: "门店海报", detail: "420 x 592" },
-  { id: "phone-fullscreen", title: "手机全屏", detail: "2868 x 1320" },
+  { id: "television", title: "电视屏幕", detail: "1536 × 864" },
+  { id: "vertical", title: "竖屏", detail: "864 × 1536" },
+  { id: "store-poster", title: "门店海报", detail: "1680 × 2368" },
+  { id: "phone-fullscreen", title: "手机全屏", detail: "3824 × 1760" },
   { id: "custom", title: "自定义", detail: "填写输出像素" }
 ] as const;
 
@@ -96,7 +101,26 @@ export default function CreativePage({ initialKind, user, focusedTaskId, focusRe
   const previewRequest = useRef(0);
   const focusedTarget = useRef("");
   const taskListRef = useRef<HTMLDivElement | null>(null);
-  const { tasks: harvisTasks, refresh: refreshHarvisTasks, session } = useHarvisTasks(initialKind, Boolean(user));
+  const { tasks: harvisTasks, refresh: refreshHarvisTasks, session, managedJobs } = useHarvisTasks(initialKind, Boolean(user));
+  const windowsHarvis = supportsWindowsHarvisJobs();
+  const [activeModel, setActiveModel] = useState<{ account: string; kind: string; label: string }>();
+  useEffect(() => {
+    if (!windowsHarvis || user?.approvalStatus !== "active") return;
+    let disposed = false;
+    const load = async () => {
+      try {
+        const result = await invoke<{ userId: string; selections: Record<string, string>; models: { id: string; label: string }[] }>("harvis_account_options");
+        if (disposed || result.userId !== user.id) return;
+        const model = result.selections[initialKind];
+        setActiveModel({ account: user.id, kind: initialKind, label: result.models.find(item => item.id === model)?.label || model || "未选择" });
+      } catch {
+        if (!disposed) setActiveModel(undefined);
+      }
+    };
+    void load();
+    const event = listen("windows-harvis-settings-changed", () => void load());
+    return () => { disposed = true; void event.then(stop => stop()).catch(() => {}); };
+  }, [initialKind, user?.id, user?.approvalStatus, windowsHarvis]);
   const [showMusicConfig, setShowMusicConfig] = useState(false);
   const [adminBrandName, setAdminBrandName] = useState("");
   const [adminCollections, setAdminCollections] = useState("");
@@ -148,7 +172,15 @@ export default function CreativePage({ initialKind, user, focusedTaskId, focusRe
 
   const activeHarvisTasks = harvisTasks.filter((task) => task.kind === initialKind && (task.status === "pending" || task.status === "processing"));
   const filteredHarvisTasks = harvisTasks.filter((task) => task.kind === initialKind);
-  const updateLocalTask = (taskId: string, changes: Pick<Partial<HarvisTask>, "adopted" | "rating" | "feedbackTags">) => updateHarvisFeedback(taskId, initialKind, changes, session);
+  const updateLocalTask = (taskId: string, changes: Pick<Partial<HarvisTask>, "adopted" | "rating" | "feedbackTags">) => {
+    if (managedJobs.some(job => job.taskId === taskId)) {
+      void invoke("windows_harvis_feedback", { taskId, ...changes }).catch(error => {
+        if (isCurrentMarketingSession(session)) setNotice(String(error));
+      });
+    } else {
+      updateHarvisFeedback(taskId, initialKind, changes, session);
+    }
+  };
 
   const updateBrand = (nextBrand: string) => {
     const nextCollection = musicConfig.brands.find((item) => item.name === nextBrand)?.collections[0] ?? "";
@@ -228,6 +260,7 @@ export default function CreativePage({ initialKind, user, focusedTaskId, focusRe
         mode: musicMode
       });
       if (!isCurrentMarketingSession(owner)) return;
+      if (result.managed_by_desktop === true) { await refreshHarvisTasks(); return; }
       const taskId = (result as any)?.task_id ?? (result as any)?.id ?? "";
       const resultUrl = extractHarvisResultUrl(result);
       if (taskId || resultUrl) {
@@ -277,6 +310,7 @@ export default function CreativePage({ initialKind, user, focusedTaskId, focusRe
         referenceUrls: imageMode === "image" ? referenceFiles.map((file) => file.referenceUrl).filter(Boolean) : []
       });
       if (!isCurrentMarketingSession(owner)) return;
+      if (result.managed_by_desktop === true) { await refreshHarvisTasks(); return; }
       const taskId = (result as any)?.task_id ?? (result as any)?.id ?? "";
       const resultUrl = extractHarvisResultUrl(result) ?? "";
       if (resultUrl) {
@@ -436,7 +470,11 @@ export default function CreativePage({ initialKind, user, focusedTaskId, focusRe
     <section className="creative-page">
       <header className="creative-header">
         <div><span className="eyebrow">Harvis Creative</span><h1>{isMusic ? "Harvis 音乐创作" : "Harvis 图片创作"}</h1></div>
-        <div className="creative-meta"><span>{activeHarvisTasks.length ? `${activeHarvisTasks.length} 个任务进行中` : "创作通道已就绪"}</span><button className="btn btn-secondary" onClick={() => void refreshHarvisTasks()} disabled={busy}>刷新成果</button></div>
+        <div className="creative-meta">
+          {windowsHarvis && <span>Harmony · {activeModel?.account === user?.id && activeModel?.kind === initialKind ? activeModel.label : "个人账号"}</span>}
+          <span>{activeHarvisTasks.length ? `${activeHarvisTasks.length} 个任务进行中` : "创作通道已就绪"}</span>
+          <button className="btn btn-secondary" onClick={() => void refreshHarvisTasks()} disabled={busy}>刷新成果</button>
+        </div>
       </header>
       {notice && <div className="creative-notice">{notice}</div>}
       <div className="creative-layout">
@@ -498,12 +536,15 @@ export default function CreativePage({ initialKind, user, focusedTaskId, focusRe
           <section className="creative-panel">
             <div className="creative-panel-head"><strong>创作成果</strong><span>{filteredHarvisTasks.length}</span></div>
             <div className="creative-job-list" ref={taskListRef}>
-              {filteredHarvisTasks.map((task) => (
+              {filteredHarvisTasks.map((task) => {
+                const managed = managedJobs.find(job => job.taskId === task.taskId);
+                return (
                 <div key={task.taskId} className="creative-local-job" data-task-id={task.taskId} data-focused={task.taskId === focusedTaskId} tabIndex={-1}>
-                  <div className="creative-local-job-top"><strong>{task.prompt.slice(0, 48) || "未命名创作"}</strong><small>{task.status === "succeeded" ? "已完成" : task.status === "failed" ? "失败" : task.status === "pending" ? "排队中" : "生成中…"}</small></div>
+                  <div className="creative-local-job-top"><strong>{task.prompt.slice(0, 48) || "未命名创作"}</strong><small>{managed ? task.status === "failed" ? harvisPhaseLabel[managed.phase] : managed.model : task.status === "succeeded" ? "已完成" : task.status === "failed" ? "失败" : task.status === "pending" ? "排队中" : "生成中…"}</small></div>
                   {task.errorMessage && <small className="creative-error">{task.errorMessage}</small>}
-                  {task.queryError && <small className="creative-error">查询暂不可用：{task.queryError}</small>}
-                  {(task.status === "pending" || task.status === "processing") && (
+                  {task.queryError && <small className="creative-error">{managed ? task.queryError : `查询暂不可用：${task.queryError}`}</small>}
+                  {managed && <HarvisProgress phase={managed.phase} progress={managed.progress} />}
+                  {!managed && (task.status === "pending" || task.status === "processing") && (
                     <div className="creative-job-progress">
                       <progress value={task.progress > 0 ? task.progress : undefined} max="100" aria-label="生成进度" />
                       <small>{task.progress > 0 ? `${Math.round(task.progress)}%` : "进度待更新"}</small>
@@ -512,7 +553,13 @@ export default function CreativePage({ initialKind, user, focusedTaskId, focusRe
                   {task.resultUrl && (
                     <>
                     <div className="creative-local-job-actions">
-                      <button type="button" className="btn btn-secondary" onClick={() => void showHarvisPreview(task)} disabled={previewLoading === task.taskId}>
+                      <button type="button" className="btn btn-secondary" onClick={() => {
+                        if (managed?.localPath) {
+                          void openPath(managed.localPath).catch(error => setNotice(String(error)));
+                        } else {
+                          void showHarvisPreview(task);
+                        }
+                      }} disabled={previewLoading === task.taskId}>
                         {previewLoading === task.taskId ? "正在加载…" : "预览成品"}
                       </button>
                       <button type="button" className="btn btn-secondary" onClick={() => void downloadHarvisTask(task)} disabled={downloadingTaskId !== null}>
@@ -527,7 +574,8 @@ export default function CreativePage({ initialKind, user, focusedTaskId, focusRe
                     </>
                   )}
                 </div>
-              ))}
+                );
+              })}
               {!filteredHarvisTasks.length && <div className="creative-empty">暂无创作成果</div>}
             </div>
           </section>

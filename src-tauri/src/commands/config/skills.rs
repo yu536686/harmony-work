@@ -1,7 +1,14 @@
 use crate::skills::loader::check_skill_compatibility;
+use crate::skills::provenance::{self, SkillConfigMeta};
+use crate::skills::service::sanitize_skill_id;
 use crate::store::{db::Skill, AppState};
-use serde::Serialize;
 use futures::StreamExt;
+use serde::Serialize;
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 use tauri::{Emitter, Manager, State};
 use tracing::{info, warn};
 
@@ -279,6 +286,7 @@ pub async fn list_skills(state: State<'_, AppState>) -> Result<SkillList, String
         .app_data_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from(".xiaoheng"));
     let skills_dir = crate::skills::service::skills_root_from_app_data(&app_dir);
+    let db = state.db.lock().await;
     let mut loader = crate::skills::loader::SkillLoader::new(&skills_dir);
     loader.load_all().map_err(|e| e.to_string())?;
     let fs_skill_ids: std::collections::HashSet<String> = loader
@@ -287,7 +295,6 @@ pub async fn list_skills(state: State<'_, AppState>) -> Result<SkillList, String
         .map(|s| s.skill_id.clone())
         .collect();
 
-    let db = state.db.lock().await;
     let skills = db.list_skills().map_err(|e| e.to_string())?;
     // Filter out any stale "unnamed" entries left by failed skill parses
     let skills: Vec<_> = skills
@@ -326,7 +333,14 @@ pub struct SkillCatalogItem {
 }
 
 fn read_market_metadata(path: &std::path::Path) -> (Option<String>, Option<String>) {
-    let Ok(bytes) = std::fs::read(path.join(".harmony-market.json")) else {
+    let marker = path.join(".harmony-market.json");
+    let Ok(Some(meta)) = plain_path_metadata(&marker, false) else {
+        return (None, None);
+    };
+    if meta.len() > 4096 {
+        return (None, None);
+    }
+    let Ok(bytes) = std::fs::read(marker) else {
         return (None, None);
     };
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
@@ -336,6 +350,14 @@ fn read_market_metadata(path: &std::path::Path) -> (Option<String>, Option<Strin
         value["id"].as_str().map(str::to_string),
         value["version"].as_str().map(str::to_string),
     )
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScannedSkillCatalogItem {
+    skill_id: String,
+    manageable: bool,
+    #[serde(flatten)]
+    item: SkillCatalogItem,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -356,13 +378,20 @@ fn emit_harmony_install_progress(state: &State<'_, AppState>, slug: &str, phase:
 #[tauri::command]
 pub async fn scan_skill_catalog(
     state: State<'_, AppState>,
-) -> Result<Vec<SkillCatalogItem>, String> {
+) -> Result<Vec<ScannedSkillCatalogItem>, String> {
     let app_dir = state
         .app_handle
         .path()
         .app_data_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from(".xiaoheng"));
     let skills_dir = app_dir.join("skills");
+    let db = state.db.lock().await;
+    let records: std::collections::HashMap<_, _> = db
+        .list_skills()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|record| (record.id.clone(), record))
+        .collect();
     let mut loader = crate::skills::loader::SkillLoader::new(&skills_dir);
     loader.load_all().map_err(|e| e.to_string())?;
 
@@ -371,18 +400,35 @@ pub async fn scan_skill_catalog(
     let items = fs_skills
         .into_iter()
         .filter(|s| !s.name.is_empty() && s.name != "unnamed")
-        .map(|s| SkillCatalogItem {
-            name: s.name.clone(),
-            description: s.description.clone(),
-            version: s.version.clone(),
-            source: s.source.clone(),
-            path: s.source_path.to_string_lossy().into_owned(),
-            market_id: read_market_metadata(&s.source_path).0,
-            market_version: read_market_metadata(&s.source_path).1,
-            tools: s.tools.clone(),
-            dependencies: s.dependencies.clone(),
-            permissions: s.permissions.clone(),
-            platform: s.platform.clone(),
+        .map(|s| {
+            let record = records.get(&s.skill_id);
+            let manageable = record.is_some_and(|record| is_managed_record(record))
+                && managed_skill_dir(&skills_dir, &s.skill_id)
+                    .ok()
+                    .flatten()
+                    .as_ref()
+                    == Some(&s.source_path);
+            let (market_id, market_version) = record
+                .filter(|record| manageable && is_harmony_record(record))
+                .map(|record| harmony_market_metadata(record, &s.source_path))
+                .unwrap_or_default();
+            ScannedSkillCatalogItem {
+                skill_id: s.skill_id.clone(),
+                manageable,
+                item: SkillCatalogItem {
+                    name: s.name.clone(),
+                    description: s.description.clone(),
+                    version: s.version.clone(),
+                    source: s.source.clone(),
+                    path: s.source_path.to_string_lossy().into_owned(),
+                    market_id,
+                    market_version,
+                    tools: s.tools.clone(),
+                    dependencies: s.dependencies.clone(),
+                    permissions: s.permissions.clone(),
+                    platform: s.platform.clone(),
+                },
+            }
         })
         .collect::<Vec<_>>();
     Ok(items)
@@ -401,13 +447,27 @@ pub struct SyncSkillsResult {
 }
 
 #[tauri::command]
-pub async fn sync_skills_from_disk(state: State<'_, AppState>) -> Result<SyncSkillsResult, String> {
+pub async fn sync_skills_from_disk(
+    state: State<'_, AppState>,
+    initialize_skill_id: Option<String>,
+) -> Result<SyncSkillsResult, String> {
     let app_dir = state
         .app_handle
         .path()
         .app_data_dir()
-        .unwrap_or_else(|_| std::path::PathBuf::from(".xiaoheng"));
+        .map_err(|e| e.to_string())?;
     let skills_dir = app_dir.join("skills");
+    let db = state.db.lock().await;
+
+    if let Some(id) = initialize_skill_id {
+        initialize_installed_skill(&skills_dir, &db, &id)?;
+        notify_skills_changed(&state);
+        return Ok(SyncSkillsResult {
+            synced: 1,
+            already_registered: 0,
+            errors: vec![],
+        });
+    }
 
     // Load all skills from the filesystem
     let mut loader = crate::skills::loader::SkillLoader::new(&skills_dir);
@@ -415,14 +475,12 @@ pub async fn sync_skills_from_disk(state: State<'_, AppState>) -> Result<SyncSki
     let fs_skills = loader.list_skills();
 
     // Get the set of skill IDs already in the DB
-    let db_skill_ids: std::collections::HashSet<String> = {
-        let db = state.db.lock().await;
-        db.list_skills()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|s| s.id)
-            .collect()
-    };
+    let db_skill_ids: std::collections::HashSet<String> = db
+        .list_skills()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
 
     let mut synced = 0usize;
     let mut already_registered = 0usize;
@@ -433,21 +491,12 @@ pub async fn sync_skills_from_disk(state: State<'_, AppState>) -> Result<SyncSki
             continue;
         }
 
-        // Derive the same safe_name key used by install_skill
-        let safe_name: String = skill
-            .name
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>()
-            .to_lowercase();
-
-        if db_skill_ids.contains(&safe_name) {
+        let skill_id = if skill.skill_id.is_empty() {
+            sanitize_skill_id(&skill.name)
+        } else {
+            skill.skill_id.clone()
+        };
+        if db_skill_ids.contains(&skill_id) {
             already_registered += 1;
             continue;
         }
@@ -466,13 +515,6 @@ pub async fn sync_skills_from_disk(state: State<'_, AppState>) -> Result<SyncSki
             }
             _ => crate::skills::provenance::SkillConfigMeta::installed("sync", None, None),
         };
-        let skill_id = if !skill.skill_id.is_empty() {
-            skill.skill_id.clone()
-        } else {
-            safe_name.clone()
-        };
-
-        let db = state.db.lock().await;
         match db.upsert_skill_with_config(
             &skill_id,
             &skill.name,
@@ -765,7 +807,7 @@ async fn install_skill_archive(
     bytes: &[u8],
     source: &str,
     source_url: Option<String>,
-    market: Option<(String, String)>,
+    market: Option<HarmonyArchive>,
 ) -> Result<SkillCatalogItem, String> {
     let app_dir = state
         .app_handle
@@ -786,36 +828,41 @@ async fn install_skill_archive(
     }
     let safe_name = crate::skills::service::sanitize_skill_id(&skill.name);
     validate_zip_path(&safe_name)?;
-    let skill_dir = skill_install_destination(&skills_dir, &safe_name)?;
-    let (market_id, market_version) = match market {
-        Some((id, version)) => {
-            let version = if version.is_empty() {
+    let (market_id, market_version) = match &market {
+        Some(request) => {
+            let version = if request.version.is_empty() {
                 skill.version.clone()
             } else {
-                version
+                request.version.clone()
             };
             std::fs::write(
                 stage.dir.join(".harmony-market.json"),
-                serde_json::json!({ "id": id, "version": version }).to_string(),
+                serde_json::json!({ "id": request.slug, "version": version }).to_string(),
             )
             .map_err(|e| e.to_string())?;
-            (Some(id), Some(version))
+            (Some(request.slug.clone()), Some(version))
         }
         None => (None, None),
     };
-    {
+    let skill_dir = {
         let db = state.db.lock().await;
-        commit_skill_stage(
-            &stage,
-            &skill_dir,
-            &db,
-            &safe_name,
-            &skill.name,
-            &skill.description,
-            source,
-            source_url,
-        )?;
-    }
+        if let Some(request) = &market {
+            commit_harmony_stage(&stage, &skills_dir, &db, request, &skill, source_url)?
+        } else {
+            let dest = skill_install_destination(&skills_dir, &safe_name)?;
+            commit_skill_stage(
+                &stage,
+                &dest,
+                &db,
+                &safe_name,
+                &skill.name,
+                &skill.description,
+                source,
+                source_url,
+            )?;
+            dest
+        }
+    };
     notify_skills_changed(state);
     Ok(SkillCatalogItem {
         name: skill.name,
@@ -1074,23 +1121,30 @@ impl Drop for SkillStage {
     }
 }
 
-fn ensure_plain_directory(path: &std::path::Path) -> Result<(), String> {
-    if let Ok(metadata) = std::fs::symlink_metadata(path) {
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
-            return Err(format!(
-                "Skill directory is a link or not a directory: {}",
-                path.display()
-            ));
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if metadata.file_attributes() & 0x400 != 0 {
-                return Err("Skill directory is a Windows reparse point".into());
-            }
-        }
+fn plain_path_metadata(path: &Path, directory: bool) -> Result<Option<fs::Metadata>, String> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Cannot inspect {}: {e}", path.display())),
+    };
+    #[cfg(windows)]
+    let reparse_point = std::os::windows::fs::MetadataExt::file_attributes(&metadata) & 0x400 != 0;
+    #[cfg(not(windows))]
+    let reparse_point = false;
+    let expected_type = if directory {
+        metadata.is_dir()
     } else {
-        std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
+        metadata.is_file()
+    };
+    if !expected_type || metadata.file_type().is_symlink() || reparse_point {
+        return Err(format!("Unsafe skill path: {}", path.display()));
+    }
+    Ok(Some(metadata))
+}
+
+fn ensure_plain_directory(path: &Path) -> Result<(), String> {
+    if plain_path_metadata(path, true)?.is_none() {
+        fs::create_dir_all(path).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -1124,6 +1178,25 @@ fn stage_skill_zip(bytes: &[u8], root: &std::path::Path) -> Result<SkillStage, S
     Ok(stage)
 }
 
+fn lock_skill_stage(stage: &SkillStage) -> Result<fs::File, String> {
+    use fs2::FileExt;
+    let lock_path = stage
+        .container
+        .parent()
+        .ok_or("Missing staging parent")?
+        .join("install.lock");
+    plain_path_metadata(&lock_path, false)?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
+        .map_err(|e| e.to_string())?;
+    FileExt::lock_exclusive(&lock).map_err(|e| e.to_string())?;
+    Ok(lock)
+}
+
 /// Each rename is same-filesystem and atomic. Keep the old tree until DB commit;
 /// any ordinary error restores it. The backup is retained if rollback itself fails.
 fn publish_skill_stage<F>(
@@ -1134,7 +1207,18 @@ fn publish_skill_stage<F>(
 where
     F: FnOnce() -> Result<(), String>,
 {
-    use fs2::FileExt;
+    let _lock = lock_skill_stage(stage)?;
+    publish_locked_skill_stage(stage, destination, register)
+}
+
+fn publish_locked_skill_stage<F>(
+    stage: &SkillStage,
+    destination: &Path,
+    register: F,
+) -> Result<(), String>
+where
+    F: FnOnce() -> Result<(), String>,
+{
     let parent = destination.parent().ok_or("Missing skill parent")?;
     ensure_plain_directory(parent)?;
     let staging_root = stage.container.parent().ok_or("Missing staging parent")?;
@@ -1154,20 +1238,6 @@ where
     {
         return Err("Cannot replace a reserved skill directory".into());
     }
-    let lock_path = staging_root.join("install.lock");
-    if let Ok(meta) = std::fs::symlink_metadata(&lock_path) {
-        if meta.file_type().is_symlink() || !meta.is_file() {
-            return Err("Unsafe skill install lock".into());
-        }
-    }
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock_path)
-        .map_err(|e| e.to_string())?;
-    lock.lock_exclusive().map_err(|e| e.to_string())?;
     let exists = match std::fs::symlink_metadata(destination) {
         Ok(_) => {
             ensure_plain_directory(destination)?;
@@ -1224,12 +1294,34 @@ fn commit_skill_stage(
     source_url: Option<String>,
 ) -> Result<(), String> {
     publish_skill_stage(stage, destination, || {
-        let tx = db.conn.unchecked_transaction().map_err(|e| e.to_string())?;
-        let meta = crate::skills::provenance::SkillConfigMeta::installed(source, source_url, None);
+        register_skill_stage(db, id, name, description, source, source_url)
+    })
+}
+
+fn register_skill_stage(
+    db: &crate::store::Database,
+    id: &str,
+    name: &str,
+    description: &str,
+    source: &str,
+    source_url: Option<String>,
+) -> Result<(), String> {
+    let tx = db.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let existing = if source == "harmony-market" {
+        db.get_skill(id).map_err(|e| e.to_string())?
+    } else {
+        None
+    };
+    if let Some(record) = existing {
+        // Preserve local metadata as well as the upsert's existing enabled flag.
+        db.upsert_skill_with_config(id, name, description, &record.icon, None)
+            .map_err(|e| e.to_string())?;
+    } else {
+        let meta = SkillConfigMeta::installed(source, source_url, None);
         crate::skills::service::register_skill_db(db, id, name, description, &meta, Some(source))
             .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())
-    })
+    }
+    tx.commit().map_err(|e| e.to_string())
 }
 
 fn commit_content_stage(
@@ -1276,83 +1368,173 @@ async fn read_zip_response(response: reqwest::Response) -> Result<Vec<u8>, Strin
     Ok(bytes)
 }
 
-/// Remove an installed skill by name. Only skills whose source is "installed" or "workspace"
-/// can be removed this way; built-in skills are protected.
+fn is_managed_record(record: &Skill) -> bool {
+    serde_json::from_str::<SkillConfigMeta>(&record.config).is_ok_and(|meta| {
+        (meta.lifecycle.is_empty() || meta.lifecycle == provenance::LIFECYCLE_INSTALLED)
+            && meta.source.as_deref() != Some("builtin")
+    })
+}
+
+fn validate_managed_id(id: &str) -> Result<(), String> {
+    let path = validate_zip_path(id)?;
+    let lower = id.to_lowercase();
+    if path.components().count() != 1
+        || path.as_os_str() != std::ffi::OsStr::new(id)
+        || lower.starts_with('.')
+        || provenance::is_builtin_dir_name(&lower)
+        || lower == "harvis-creative"
+    {
+        return Err(format!("Protected or invalid skill ID: {id}"));
+    }
+    Ok(())
+}
+
+// Do not use the loader here: it migrates folders and collapses duplicate IDs.
+fn managed_skill_dir(root: &Path, id: &str) -> Result<Option<PathBuf>, String> {
+    validate_managed_id(id)?;
+    if plain_path_metadata(root, true)?.is_none() {
+        return Ok(None);
+    }
+    for parent in [provenance::draft_dir(root), provenance::learned_dir(root)] {
+        if plain_path_metadata(&parent, true)?.is_some()
+            && plain_path_metadata(&parent.join(id), true)?.is_some()
+        {
+            return Err(format!(
+                "Skill ID belongs to a draft or learned skill: {id}"
+            ));
+        }
+    }
+    let mut owned = None;
+    for parent in [root.to_path_buf(), provenance::installed_dir(root)] {
+        if parent == root
+            && ["installed", "learned"]
+                .iter()
+                .any(|name| id.eq_ignore_ascii_case(name))
+        {
+            continue;
+        }
+        if plain_path_metadata(&parent, true)?.is_none() {
+            continue;
+        }
+        let dir = parent.join(id);
+        if plain_path_metadata(&dir, true)?.is_none() {
+            continue;
+        }
+        let canonical = dir.canonicalize().map_err(|e| e.to_string())?;
+        let expected = parent.canonicalize().map_err(|e| e.to_string())?.join(id);
+        if canonical != expected {
+            return Err(format!("Installed skill path is an alias: {id}"));
+        }
+        if owned.is_some() || plain_path_metadata(&dir.join("SKILL.md"), false)?.is_none() {
+            return Err(format!("Ambiguous or unowned installed skill folder: {id}"));
+        }
+        owned = Some(dir);
+    }
+    Ok(owned)
+}
+
+fn managed_record(db: &crate::store::Database, id: &str) -> Result<Skill, String> {
+    db.get_skill(id)
+        .map_err(|e| e.to_string())?
+        .filter(is_managed_record)
+        .ok_or_else(|| format!("Skill is not a registered user installation: {id}"))
+}
+
+fn parse_installed_manifest(
+    root: &Path,
+    dir: &Path,
+) -> Result<crate::skills::loader::SkillDefinition, String> {
+    let path = dir.join("SKILL.md");
+    let meta = plain_path_metadata(&path, false)?.ok_or("Missing installed SKILL.md")?;
+    if meta.len() > MAX_SKILL_MANIFEST_BYTES {
+        return Err("Installed SKILL.md exceeds size limit".into());
+    }
+    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let skill = crate::skills::loader::SkillLoader::new(root)
+        .parse_skill_from_content(content.trim_start_matches('\u{feff}'))
+        .map_err(|e| e.to_string())?;
+    if skill.name.trim().is_empty() || skill.name == "unnamed" {
+        return Err("SKILL.md must declare a name".into());
+    }
+    Ok(skill)
+}
+
+fn initialize_installed_skill(
+    root: &Path,
+    db: &crate::store::Database,
+    id: &str,
+) -> Result<(), String> {
+    let record = managed_record(db, id)?;
+    let dir = managed_skill_dir(root, id)?.ok_or("Installed skill folder is missing")?;
+    let skill = parse_installed_manifest(root, &dir)?;
+    db.upsert_skill_with_config(id, &skill.name, &skill.description, &record.icon, None)
+        .map_err(|e| e.to_string())
+}
+
+fn uninstall_installed_skill(
+    root: &Path,
+    db: &crate::store::Database,
+    id: &str,
+) -> Result<(), String> {
+    managed_record(db, id)?;
+    // Validate before staging and again under the lock shared by the ZIP installer.
+    managed_skill_dir(root, id)?.ok_or("Installed skill folder is missing")?;
+    let stage = new_skill_stage(root)?;
+    let _lock = lock_skill_stage(&stage)?;
+    let dir = managed_skill_dir(root, id)?.ok_or("Installed skill folder is missing")?;
+    let backup = stage.container.join("backup");
+    fs::rename(&dir, &backup).map_err(|e| format!("Could not move skill files: {e}"))?;
+    if let Err(error) = db.delete_skill(id) {
+        fs::rename(&backup, &dir).map_err(|rollback| {
+            format!(
+                "{error}; could not restore files: {rollback}; files retained at {}",
+                backup.display()
+            )
+        })?;
+        return Err(format!("Failed to remove skill registration: {error}"));
+    }
+    if let Err(error) = fs::remove_dir_all(&backup) {
+        warn!(
+            "Skill unregistered; residual files retained at {}: {error}",
+            backup.display()
+        );
+        return Err(format!(
+            "Skill was unregistered, but some files could not be deleted: {}",
+            backup.display()
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
-pub async fn uninstall_skill(state: State<'_, AppState>, skill_name: String) -> Result<(), String> {
+pub async fn uninstall_skill(
+    state: State<'_, AppState>,
+    skill_name: String,
+    skill_id: Option<String>,
+) -> Result<(), String> {
     let app_dir = state
         .app_handle
         .path()
         .app_data_dir()
-        .unwrap_or_else(|_| std::path::PathBuf::from(".xiaoheng"));
-    let skills_dir = app_dir.join("skills");
-
-    let safe_name: String = skill_name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>()
-        .to_lowercase();
-
-    // Remove from DB first — if the DB delete fails, abort before touching the filesystem
-    {
-        let db = state.db.lock().await;
-        db.delete_skill(&safe_name)
-            .map_err(|e| format!("Failed to remove skill from database: {}", e))?;
-    }
-
-    // Remove matching skill folders from disk by both directory id and parsed skill name.
-    if skills_dir.exists() {
-        let canonical_skills = skills_dir.canonicalize().map_err(|e| e.to_string())?;
-        let mut loader = crate::skills::loader::SkillLoader::new(&skills_dir);
-        let _ = loader.load_all();
-
-        let mut candidate_dirs: std::collections::BTreeSet<std::path::PathBuf> =
-            std::collections::BTreeSet::new();
-        candidate_dirs.insert(skills_dir.join(&safe_name));
-        for skill in loader.list_skills() {
-            let parsed_safe_name = skill
-                .name
-                .chars()
-                .map(|c| {
-                    if c.is_alphanumeric() || c == '-' || c == '_' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect::<String>()
-                .to_lowercase();
-            if skill.name.eq_ignore_ascii_case(&skill_name) || parsed_safe_name == safe_name {
-                candidate_dirs.insert(skill.source_path.clone());
-            }
+        .map_err(|e| e.to_string())?;
+    let db = state.db.lock().await;
+    let id = if let Some(id) = skill_id {
+        if managed_record(&db, &id)?.name != skill_name {
+            return Err("Skill registration changed; refresh and confirm again".into());
         }
-
-        for skill_dir in candidate_dirs {
-            if !skill_dir.exists() {
-                continue;
-            }
-            let canonical_dir = skill_dir.canonicalize().map_err(|e| e.to_string())?;
-            if canonical_dir == canonical_skills || !canonical_dir.starts_with(&canonical_skills) {
-                return Err("Path traversal attempt blocked".into());
-            }
-            tokio::fs::remove_dir_all(&skill_dir).await.map_err(|e| {
-                format!(
-                    "Skill removed from database but failed to delete files: {}",
-                    e
-                )
-            })?;
+        id
+    } else {
+        let rows = db.list_skills().map_err(|e| e.to_string())?;
+        let mut matches = rows.into_iter().filter(|row| row.name == skill_name);
+        let row = matches.next().ok_or("Skill name is not registered")?;
+        if matches.next().is_some() {
+            return Err("Skill name is ambiguous; select the installed skill by ID".into());
         }
-    }
-
-    info!("Uninstalled skill '{}'", skill_name);
+        row.id
+    };
+    let result = uninstall_installed_skill(&app_dir.join("skills"), &db, &id);
     notify_skills_changed(&state);
-    Ok(())
+    result
 }
 
 // ─── ClawHub Skill Registry ───────────────────────────────────────────────────
@@ -1609,6 +1791,7 @@ pub async fn clawhub_search(
 pub async fn harmony_market_search(
     query: String,
     limit: Option<u32>,
+    exact_slug: Option<String>,
 ) -> Result<ClawHubSearchResult, String> {
     let limit = limit.unwrap_or(50).min(100) as usize;
     let base = harmony_market_base_url();
@@ -1635,11 +1818,13 @@ pub async fn harmony_market_search(
         .await
         .map_err(|e| format!("Harmony market response is not valid JSON: {}", e))?;
     let q = query.trim().to_lowercase();
-    let raw_items = body["skills"].as_array().cloned().unwrap_or_default();
+    let raw_items = body["skills"]
+        .as_array()
+        .ok_or("Harmony market response is missing its skills list")?;
     let mut items = Vec::new();
     for item in raw_items {
         let slug = item["id"].as_str().unwrap_or("").to_string();
-        if slug.is_empty() {
+        if slug.is_empty() || exact_slug.as_ref().is_some_and(|exact| exact != &slug) {
             continue;
         }
         let name = item["name"].as_str().unwrap_or(&slug).to_string();
@@ -1770,6 +1955,187 @@ mod security_zip_tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn managed_fixture(
+        root: &std::path::Path,
+        db: &crate::store::Database,
+        folder: &str,
+        id: &str,
+        source: &str,
+    ) -> std::path::PathBuf {
+        let dir = root.join(folder).join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), MANIFEST).unwrap();
+        let meta = crate::skills::provenance::SkillConfigMeta::installed(source, None, None);
+        db.upsert_skill_with_config(
+            id,
+            "Old catalog name",
+            "Old description",
+            "icon",
+            Some(&meta.to_json()),
+        )
+        .unwrap();
+        db.set_skill_enabled(id, false).unwrap();
+        dir
+    }
+
+    #[test]
+    fn installed_management_reset_refreshes_registration_without_changing_files_or_preferences() {
+        let root = TestRoot::new();
+        let db = crate::store::Database::open_in_memory().unwrap();
+        let dir = managed_fixture(&root.0, &db, "installed", "custom-folder", "openai-curated");
+        fs::write(dir.join("helper.txt"), "keep").unwrap();
+        let before = db.get_skill("custom-folder").unwrap().unwrap();
+        initialize_installed_skill(&root.0, &db, "custom-folder").unwrap();
+        let after = db.get_skill("custom-folder").unwrap().unwrap();
+        assert_eq!(after.name, "security-sample");
+        assert_eq!(after.config, before.config);
+        assert_eq!(after.icon, before.icon);
+        assert!(!after.enabled);
+        assert_eq!(fs::read_to_string(dir.join("SKILL.md")).unwrap(), MANIFEST);
+        assert_eq!(fs::read_to_string(dir.join("helper.txt")).unwrap(), "keep");
+        fs::write(dir.join("SKILL.md"), "not a skill").unwrap();
+        assert!(initialize_installed_skill(&root.0, &db, "custom-folder").is_err());
+        assert_eq!(
+            db.get_skill("custom-folder").unwrap().unwrap().name,
+            after.name
+        );
+    }
+
+    #[test]
+    fn installed_management_uninstall_removes_only_the_registered_folder_and_rolls_back_on_db_error(
+    ) {
+        let root = TestRoot::new();
+        let db = crate::store::Database::open_in_memory().unwrap();
+        let dir = managed_fixture(&root.0, &db, "installed", "custom-folder", "clawhub");
+        let unrelated = managed_fixture(&root.0, &db, "", "security-sample", "manual");
+        db.conn.execute_batch(
+            "CREATE TRIGGER deny_skill_delete BEFORE DELETE ON skills BEGIN SELECT RAISE(ABORT, 'denied'); END;",
+        ).unwrap();
+        assert!(uninstall_installed_skill(&root.0, &db, "custom-folder").is_err());
+        assert!(dir.join("SKILL.md").is_file());
+        assert!(!db.get_skill("custom-folder").unwrap().unwrap().enabled);
+        db.conn
+            .execute_batch("DROP TRIGGER deny_skill_delete")
+            .unwrap();
+        uninstall_installed_skill(&root.0, &db, "custom-folder").unwrap();
+        assert!(!dir.exists());
+        assert!(db.get_skill("custom-folder").unwrap().is_none());
+        assert!(unrelated.join("SKILL.md").is_file());
+        assert!(db.get_skill("security-sample").unwrap().is_some());
+    }
+
+    #[test]
+    fn installed_management_rejects_builtins_shadowed_folders_and_unowned_paths() {
+        let root = TestRoot::new();
+        let db = crate::store::Database::open_in_memory().unwrap();
+        let builtin = managed_fixture(&root.0, &db, "", "Office-Automation", "manual");
+        assert!(uninstall_installed_skill(&root.0, &db, "Office-Automation").is_err());
+        assert!(builtin.join("SKILL.md").is_file());
+        let dir = managed_fixture(&root.0, &db, "installed", "sample", "manual");
+        let shadow = root.0.join("learned/sample");
+        fs::create_dir_all(&shadow).unwrap();
+        fs::write(shadow.join("SKILL.md"), MANIFEST).unwrap();
+        assert!(uninstall_installed_skill(&root.0, &db, "sample").is_err());
+        assert!(dir.join("SKILL.md").is_file());
+        assert!(shadow.join("SKILL.md").is_file());
+        assert!(managed_skill_dir(&root.0, "../sample").is_err());
+        assert!(managed_skill_dir(&root.0, "sample/").is_err());
+        assert!(db.get_skill("sample").unwrap().is_some());
+    }
+
+    #[test]
+    fn installed_management_never_follows_an_installed_folder_link() {
+        let root = TestRoot::new();
+        let outside = TestRoot::new();
+        let db = crate::store::Database::open_in_memory().unwrap();
+        let dir = managed_fixture(&root.0, &db, "installed", "linked", "manual");
+        fs::remove_dir_all(&dir).unwrap();
+        fs::write(outside.0.join("SKILL.md"), MANIFEST).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside.0, &dir).unwrap();
+        #[cfg(windows)]
+        {
+            let output = std::process::Command::new("cmd.exe")
+                .args(["/C", "mklink", "/J"])
+                .arg(&dir)
+                .arg(&outside.0)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output);
+        }
+        assert!(uninstall_installed_skill(&root.0, &db, "linked").is_err());
+        assert!(initialize_installed_skill(&root.0, &db, "linked").is_err());
+        assert_eq!(
+            fs::read_to_string(outside.0.join("SKILL.md")).unwrap(),
+            MANIFEST
+        );
+        assert!(db.get_skill("linked").unwrap().is_some());
+    }
+
+    #[test]
+    fn installed_management_market_update_uses_owned_legacy_folder_and_never_claims_another_channel(
+    ) {
+        let root = TestRoot::new();
+        let db = crate::store::Database::open_in_memory().unwrap();
+        let dir = managed_fixture(&root.0, &db, "", "legacy-folder", "harmony-market");
+        fs::write(
+            dir.join(".harmony-market.json"),
+            r#"{"id":"market-id","version":"1"}"#,
+        )
+        .unwrap();
+        let manual = managed_fixture(&root.0, &db, "installed", "security-sample", "manual");
+        fs::write(
+            manual.join(".harmony-market.json"),
+            r#"{"id":"other-id","version":"1"}"#,
+        )
+        .unwrap();
+        let stage = stage_skill_zip(
+            &bundle(&[("SKILL.md", MANIFEST.as_bytes()), ("helper.txt", b"new")]),
+            &root.0,
+        )
+        .unwrap();
+        fs::write(
+            stage.dir.join(".harmony-market.json"),
+            r#"{"id":"market-id","version":"2"}"#,
+        )
+        .unwrap();
+        let skill = parse_installed_manifest(&root.0, &stage.dir).unwrap();
+        let request = HarmonyArchive {
+            slug: "market-id".into(),
+            version: "2".into(),
+            skill_id: Some("legacy-folder".into()),
+            previous_version: Some("1".into()),
+        };
+        assert!(harmony_destination(&root.0, &db, &request, "different-name").is_err());
+        db.conn.execute_batch(
+            "CREATE TRIGGER deny_skill_update BEFORE UPDATE ON skills BEGIN SELECT RAISE(ABORT, 'denied'); END;",
+        ).unwrap();
+        assert!(commit_harmony_stage(&stage, &root.0, &db, &request, &skill, None).is_err());
+        assert_eq!(read_market_metadata(&dir).1.as_deref(), Some("1"));
+        assert!(!dir.join("helper.txt").exists());
+        db.conn
+            .execute_batch("DROP TRIGGER deny_skill_update")
+            .unwrap();
+        assert_eq!(
+            commit_harmony_stage(&stage, &root.0, &db, &request, &skill, None).unwrap(),
+            dir
+        );
+        assert_eq!(read_market_metadata(&dir).1.as_deref(), Some("2"));
+        assert_eq!(fs::read_to_string(dir.join("helper.txt")).unwrap(), "new");
+        assert!(!root.0.join("installed/legacy-folder").exists());
+        assert!(!db.get_skill("legacy-folder").unwrap().unwrap().enabled);
+        assert!(harmony_destination(&root.0, &db, &request, "security-sample").is_err());
+        let other = HarmonyArchive {
+            slug: "other-id".into(),
+            version: "2".into(),
+            skill_id: None,
+            previous_version: None,
+        };
+        assert!(harmony_destination(&root.0, &db, &other, "security-sample").is_err());
+        assert_eq!(read_market_metadata(&manual).1.as_deref(), Some("1"));
+        assert!(!db.get_skill("security-sample").unwrap().unwrap().enabled);
     }
 
     #[test]
@@ -2356,32 +2722,220 @@ pub async fn clawhub_install(
     install_skill_from_content_sourced(&state, content, "clawhub", source_url).await
 }
 
+struct HarmonyArchive {
+    slug: String,
+    version: String,
+    skill_id: Option<String>,
+    previous_version: Option<String>,
+}
+
+fn valid_harmony_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug != "."
+        && slug != ".."
+        && slug
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+fn concrete_market_version(version: &str) -> Option<&str> {
+    let version = version.trim();
+    (!version.is_empty() && !version.eq_ignore_ascii_case("latest")).then_some(version)
+}
+
+fn is_harmony_record(record: &Skill) -> bool {
+    is_managed_record(record)
+        && SkillConfigMeta::from_json(&record.config).source.as_deref() == Some("harmony-market")
+}
+
+fn harmony_market_metadata(record: &Skill, dir: &Path) -> (Option<String>, Option<String>) {
+    let (id, version) = read_market_metadata(dir);
+    let meta = SkillConfigMeta::from_json(&record.config);
+    let id = id.filter(|id| {
+        valid_harmony_slug(id)
+            && meta
+                .source_url
+                .as_ref()
+                .is_none_or(|url| url.ends_with(&format!("/api/v1/skills/{id}/download")))
+    });
+    if id.is_some() {
+        (id, version)
+    } else {
+        (None, None)
+    }
+}
+
+fn find_harmony_installation(
+    root: &Path,
+    db: &crate::store::Database,
+    slug: &str,
+) -> Result<Option<(Skill, PathBuf, Option<String>)>, String> {
+    let mut found = None;
+    let suffix = format!("/api/v1/skills/{slug}/download");
+    for record in db
+        .list_skills()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(is_harmony_record)
+    {
+        let source_matches = SkillConfigMeta::from_json(&record.config)
+            .source_url
+            .is_some_and(|url| url.ends_with(&suffix));
+        let dir = match managed_skill_dir(root, &record.id) {
+            Ok(Some(dir)) => dir,
+            result if source_matches => {
+                return Err(result
+                    .err()
+                    .unwrap_or_else(|| "Harmony installation is missing".into()));
+            }
+            _ => continue,
+        };
+        let (id, version) = harmony_market_metadata(&record, &dir);
+        if id.as_deref() == Some(slug) {
+            if found.is_some() {
+                return Err(format!(
+                    "Multiple installed skills claim Harmony market ID: {slug}"
+                ));
+            }
+            found = Some((record, dir, version));
+        } else if source_matches {
+            return Err(format!(
+                "Harmony installation has missing or conflicting market metadata: {slug}"
+            ));
+        }
+    }
+    Ok(found)
+}
+
+fn harmony_destination(
+    root: &Path,
+    db: &crate::store::Database,
+    request: &HarmonyArchive,
+    package_id: &str,
+) -> Result<(String, PathBuf), String> {
+    validate_managed_id(package_id)?;
+    match (
+        find_harmony_installation(root, db, &request.slug)?,
+        &request.skill_id,
+    ) {
+        (Some((record, dir, version)), Some(id))
+            if record.id == *id && version == request.previous_version =>
+        {
+            let current = parse_installed_manifest(root, &dir)?;
+            if sanitize_skill_id(&current.name) != package_id {
+                return Err("Harmony package declares a different skill name".into());
+            }
+            Ok((record.id, dir))
+        }
+        (None, None) => {
+            if db
+                .list_skills()
+                .map_err(|e| e.to_string())?
+                .iter()
+                .any(|record| record.id.to_lowercase() == package_id.to_lowercase())
+                || managed_skill_dir(root, package_id)?.is_some()
+            {
+                return Err(format!(
+                    "Another installation already owns skill ID: {package_id}"
+                ));
+            }
+            Ok((
+                package_id.to_string(),
+                provenance::installed_dir(root).join(package_id),
+            ))
+        }
+        _ => Err("Harmony installation changed; refresh and try again".into()),
+    }
+}
+
+fn commit_harmony_stage(
+    stage: &SkillStage,
+    root: &Path,
+    db: &crate::store::Database,
+    request: &HarmonyArchive,
+    skill: &crate::skills::loader::SkillDefinition,
+    source_url: Option<String>,
+) -> Result<PathBuf, String> {
+    let _lock = lock_skill_stage(stage)?;
+    let package_id = sanitize_skill_id(&skill.name);
+    let (id, destination) = harmony_destination(root, db, request, &package_id)?;
+    publish_locked_skill_stage(stage, &destination, || {
+        register_skill_stage(
+            db,
+            &id,
+            &skill.name,
+            &skill.description,
+            "harmony-market",
+            source_url,
+        )
+    })?;
+    Ok(destination)
+}
+
 #[tauri::command]
 pub async fn harmony_market_install(
     state: State<'_, AppState>,
     slug: String,
+    skill_id: Option<String>,
+    expected_version: Option<String>,
 ) -> Result<SkillCatalogItem, String> {
-    if !slug
-        .chars()
-        .all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == '.')
-    {
+    if !valid_harmony_slug(&slug) {
         return Err(format!("Invalid Harmony skill id: '{}'", slug));
     }
 
     let base = harmony_market_base_url();
-    let market_version = harmony_market_search(String::new(), Some(100))
-        .await
-        .ok()
-        .and_then(|result| result.items.into_iter().find(|item| item.slug == slug))
-        .map(|item| item.version);
-    let existing = scan_skill_catalog(state.clone()).await?;
-    if let Some(item) = existing
-        .into_iter()
-        .find(|item| item.market_id.as_deref() == Some(slug.as_str()))
+    let app_dir = state
+        .app_handle
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?;
+    let root = provenance::skills_root(&app_dir);
+    let existing = {
+        let db = state.db.lock().await;
+        find_harmony_installation(&root, &db, &slug)?
+    };
+    let current_id = existing.as_ref().map(|(row, _, _)| row.id.clone());
+    let previous_version = existing
+        .as_ref()
+        .and_then(|(_, _, version)| version.clone());
+    if skill_id.is_some() && skill_id != current_id {
+        return Err("The selected skill is no longer installed from Harmony market".into());
+    }
+    let market = harmony_market_search(String::new(), Some(2), Some(slug.clone())).await;
+    let market_version = match market {
+        Ok(result) if result.items.len() > 1 => {
+            return Err("Harmony market returned duplicate skill IDs".into())
+        }
+        Ok(result) => result
+            .items
+            .first()
+            .and_then(|item| concrete_market_version(&item.version))
+            .map(str::to_owned),
+        Err(error) if current_id.is_some() || expected_version.is_some() => return Err(error),
+        Err(_) => None,
+    };
+    if (current_id.is_some() && market_version.is_none())
+        || (expected_version.is_some() && expected_version != market_version)
     {
-        if market_version.is_some() && market_version.as_deref() == item.market_version.as_deref() {
+        return Err("Harmony market version is unavailable or changed; check again".into());
+    }
+    if let Some((_, dir, version)) = existing {
+        if market_version == version {
+            let skill = parse_installed_manifest(&root, &dir)?;
             emit_harmony_install_progress(&state, &slug, "complete", 100);
-            return Ok(item);
+            return Ok(SkillCatalogItem {
+                name: skill.name,
+                description: skill.description,
+                version: skill.version,
+                source: "installed".into(),
+                path: dir.to_string_lossy().into_owned(),
+                market_id: Some(slug),
+                market_version,
+                tools: skill.tools,
+                dependencies: skill.dependencies,
+                permissions: skill.permissions,
+                platform: skill.platform,
+            });
         }
     }
     let url = format!("{}/api/v1/skills/{}/download", base, slug);
@@ -2428,7 +2982,12 @@ pub async fn harmony_market_install(
         &bytes,
         "harmony-market",
         Some(url),
-        Some((slug.clone(), market_version.unwrap_or_default())),
+        Some(HarmonyArchive {
+            slug: slug.clone(),
+            version: market_version.unwrap_or_default(),
+            skill_id: current_id,
+            previous_version,
+        }),
     )
     .await?;
     emit_harmony_install_progress(&state, &slug, "complete", 100);

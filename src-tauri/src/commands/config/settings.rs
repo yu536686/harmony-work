@@ -843,7 +843,7 @@ pub fn classify_harvis_model_kind(id: &str) -> &'static str {
     }
 }
 
-fn extract_models(value: &Value) -> Vec<ProviderModelInfo> {
+pub(crate) fn extract_models(value: &Value) -> Vec<ProviderModelInfo> {
     let arr = value
         .get("data")
         .and_then(|v| v.as_array())
@@ -883,12 +883,12 @@ fn extract_models(value: &Value) -> Vec<ProviderModelInfo> {
                 .or_else(|| item.get("category"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let kind = if declared_kind.eq_ignore_ascii_case("embedding")
-                || declared_kind.eq_ignore_ascii_case("embeddings")
-            {
-                "embedding"
-            } else {
-                classify_harvis_model_kind(id)
+            let kind = match declared_kind.to_ascii_lowercase().as_str() {
+                "embedding" | "embeddings" => "embedding",
+                "image" | "image_generation" => "image",
+                "video" | "video_generation" => "video",
+                "music" | "music_generation" => "music",
+                _ => classify_harvis_model_kind(id),
             };
             out.push(ProviderModelInfo {
                 id: id.to_string(),

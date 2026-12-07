@@ -525,65 +525,14 @@ impl SkillLoader {
     fn ensure_harvis_creative_skill(&self) -> Result<()> {
         let skill_dir = self.skills_dir.join("harvis-creative");
         let skill_file = skill_dir.join("SKILL.md");
-        const HARVIS_SKILL_VERSION: &str = "2.3";
+        const HARVIS_SKILL_VERSION: &str = if cfg!(windows) { "2.5" } else { "2.3" };
         if let Ok(existing) = std::fs::read_to_string(&skill_file) {
             if existing.contains(&format!("version: \"{}\"", HARVIS_SKILL_VERSION)) {
                 return Ok(());
             }
         }
         std::fs::create_dir_all(&skill_dir)?;
-        std::fs::write(
-            skill_file,
-            r#"---
-name: harvis-creative
-description: Use when the user asks to generate background music, instrumental music, images, posters, campaign visuals, or image variations through Harvis.
-version: "2.3"
-tools:
-  - harvis_image_generate
-  - harvis_music_generate
-  - harvis_job_status
-  - harvis_save_result
-triggers:
-  - "生成音乐"
-  - "背景音乐"
-  - "BGM"
-  - "生成图片"
-  - "海报"
-  - "文生图"
-  - "图生图"
----
-
-# Harvis AI 创作
-
-仅在用户明确要求生成音乐或图片时使用本技能。先组织完整请求，不要为了规划反复调用工具。若工具尚未出现在当前工具列表，先调用一次 `tool_search` 搜索 `Harvis image poster` 或 `Harvis music BGM`，再直接调用匹配工具。
-
-## 音乐
-
-调用 `harvis_music_generate`，最小请求为：
-
-```json
-{"prompt":"elegant luxury instrumental, piano and strings, 45-second brand BGM, no vocals","title":"品牌 BGM","duration":45}
-```
-
-默认使用纯音乐。给出简洁英文 `prompt`、标题和时长；`tags` 是可选的精简风格词，控制在 900 字符以内。完整创作要求写入 `prompt`，不要将长篇方案直接写进 `tags`。除非用户明确要求人声，否则加入 `instrumental only, no vocals`，不要写歌词或演唱要求。
-
-## 图片
-
-文生图直接调用 `harvis_image_generate`，不需要参考图，也不要声称 Harvis 只能图生图：
-
-```json
-{"prompt":"高端腕表主视觉海报，香槟金棚拍，留白构图","canvas_preset":"vertical"}
-```
-
-比例映射：电视屏幕 `television`、竖屏 `vertical`、门店海报 `store-poster`、手机全屏 `phone-fullscreen`、自定义 `custom`（同时提供 `output_width` 和 `output_height`）。只有用户提供可公开访问的参考图 URL 时才传 `reference_urls`；旧素材 ID 不能直接作为参考图地址。不传即为文生图。
-
-## 进度与交付
-
-Harvis 工具使用客户端已配置的个人 Harmony API Key 和对应创作模型。生成工具提交后立即返回 `job_id`；用同一 `job_id` 调用 `harvis_job_status` 查询进度，每次查询最多等待 20 秒。最多继续查询 3 次；仍未完成时向用户说明任务仍在生成并保留 `job_id`，不要无限轮询或重新提交以免重复计费。
-
-任务成功后在回复中嵌入图片成品的 Markdown 图片链接（音乐则给播放/下载链接），并调用 `harvis_save_result` 选择 `workspace`，将成品存到当前会话工作区的 `marketing-assets` 目录，给出本地路径。新的 Harmony Responses 任务不能直接用 `material_library` 归档；如需进入素材库，先保存到工作区再由用户导入。
-"#,
-        )?;
+        std::fs::write(skill_file, harvis_creative_skill_markdown())?;
         Ok(())
     }
 
@@ -753,6 +702,189 @@ Harvis 工具使用客户端已配置的个人 Harmony API Key 和对应创作�
     }
 }
 
+pub(crate) fn harvis_creative_skill_markdown() -> String {
+    let content = r#"---
+name: harvis-creative
+description: Use when the user asks to generate background music, instrumental music, images, posters, campaign visuals, or image variations through Harvis.
+version: "2.3"
+tools:
+  - harvis_image_generate
+  - harvis_music_generate
+  - harvis_job_status
+  - harvis_save_result
+triggers:
+  - "生成音乐"
+  - "背景音乐"
+  - "BGM"
+  - "生成图片"
+  - "海报"
+  - "文生图"
+  - "图生图"
+---
+
+# Harvis AI 创作
+
+仅在用户明确要求生成音乐或图片时使用本技能。先组织完整请求，不要为了规划反复调用工具。若工具尚未出现在当前工具列表，先调用一次 `tool_search` 搜索 `Harvis image poster` 或 `Harvis music BGM`，再直接调用匹配工具。
+
+## 音乐
+
+调用 `harvis_music_generate`，最小请求为：
+
+```json
+{"prompt":"elegant luxury instrumental, piano and strings, 45-second brand BGM, no vocals","title":"品牌 BGM","duration":45}
+```
+
+默认使用纯音乐。给出简洁英文 `prompt`、标题和时长；`tags` 是可选的精简风格词，控制在 900 字符以内。完整创作要求写入 `prompt`，不要将长篇方案直接写进 `tags`。除非用户明确要求人声，否则加入 `instrumental only, no vocals`，不要写歌词或演唱要求。
+
+## 图片
+
+文生图直接调用 `harvis_image_generate`，不需要参考图，也不要声称 Harvis 只能图生图：
+
+```json
+{"prompt":"高端腕表主视觉海报，香槟金棚拍，留白构图","canvas_preset":"vertical"}
+```
+
+比例映射：电视屏幕 `television`、竖屏 `vertical`、门店海报 `store-poster`、手机全屏 `phone-fullscreen`、自定义 `custom`（同时提供 `output_width` 和 `output_height`）。只有用户提供可公开访问的参考图 URL 时才传 `reference_urls`；旧素材 ID 不能直接作为参考图地址。不传即为文生图。
+
+## 进度与交付
+
+Harvis 工具使用客户端已配置的个人 Harmony API Key 和对应创作模型。生成工具提交后立即返回 `job_id`；用同一 `job_id` 调用 `harvis_job_status` 查询进度，每次查询最多等待 20 秒。最多继续查询 3 次；仍未完成时向用户说明任务仍在生成并保留 `job_id`，不要无限轮询或重新提交以免重复计费。
+
+任务成功后在回复中嵌入图片成品的 Markdown 图片链接（音乐则给播放/下载链接），并调用 `harvis_save_result` 选择 `workspace`，将成品存到当前会话工作区的 `marketing-assets` 目录，给出本地路径。新的 Harmony Responses 任务不能直接用 `material_library` 归档；如需进入素材库，先保存到工作区再由用户导入。
+"#;
+    if cfg!(windows) {
+        r#"---
+name: harvis-creative
+description: Use whenever the user asks to generate or edit images, posters, campaign visuals, product visuals, background music (BGM), or videos via Harmony Work's Harvis MCP tools (harvis_image_generate, harvis_music_generate, harvis_video_generate).
+version: "2.5"
+tools:
+  - harvis_image_generate
+  - harvis_music_generate
+  - harvis_video_generate
+triggers:
+  - "生成音乐"
+  - "背景音乐"
+  - "BGM"
+  - "生成图片"
+  - "生成视频"
+  - "海报"
+  - "文生图"
+  - "图生图"
+---
+
+# Harvis AI 创作
+
+当用户要求生成或基于参考图创作图片、海报、视觉图、背景音乐（BGM）或视频时，必须优先使用 `mcp__workbuddy` 的 Harvis 工具，不要自行用 HTML/CSS 浏览器截图或本地脚本替代 AI 生图。
+
+若工具尚未出现在当前工具列表（处于延迟加载状态），先调用一次 `tool_search` 搜索 `harvis_image_generate`、`harvis_music_generate` 或 `harvis_video_generate`，再直接调用匹配工具。
+
+## 图片（文生图 & 本地附件图生图）
+
+调用 `harvis_image_generate`：
+- **文生图**：直接传 `prompt` 与 `canvas_preset`，无需参考图：
+  ```json
+  {"prompt":"高端腕表主视觉海报，极简主义构图，大面积留白","canvas_preset":"vertical"}
+  ```
+- **图生图（对齐 Harvis 创作页参考图上传链路）**：当用户在会话中附加了本地产品图/参考图（例如 `<workbuddy_attachments>` 中的本地绝对路径）时，直接把本地绝对路径数组传入 `reference_paths`（最多 4 张 PNG/JPG/WEBP/GIF，单张不超过 20MB），客户端会自动通过 Harvis 创作页同款参考图接口上传并提交图生图：
+  ```json
+  {"prompt":"基于参考腕表制作一张极简主义产品海报，大量留白，高级棚拍光影","canvas_preset":"store-poster","reference_paths":["C:/Users/example/watch.png"]}
+  ```
+- 如用户提供的是可公开访问的 HTTPS 图片链接，可传入 `reference_urls`（与 `reference_paths` 合计不超过 4 张）；旧素材 ID 不能直接作为参考图地址。
+- 比例映射：电视屏幕 `television`、竖屏 `vertical`、门店海报 `store-poster`、手机全屏 `phone-fullscreen`、自定义 `custom`（同时提供 `output_width` 和 `output_height`）。
+
+## 音乐
+
+调用 `harvis_music_generate`，最小请求为：
+
+```json
+{"prompt":"elegant luxury instrumental, piano and strings, 45-second brand BGM, no vocals","title":"品牌 BGM","duration":45}
+```
+
+默认使用纯音乐。给出简洁英文 `prompt`、标题和时长；`tags` 是可选的精简风格词，控制在 900 字符以内。除非用户明确要求人声，否则加入 `instrumental only, no vocals`。
+
+## 视频
+
+明确要求生成视频时，调用 `harvis_video_generate`，传入视频描述。
+
+## 进度与交付
+
+每个用户请求只提交一次。使用已登录 Harmony 账号的个人 Key 和客户端设置的对应创作模型，不改变当前会话模型。工具返回后，客户端会在当前会话框内展示带动画的「Harvis 创作」进度条卡片并在后台持续追踪、自动交付成品；请简洁告知用户已开始生成，不要声称已经完成，也不要重复提交或改用 HTML 截图替代。
+"#
+        .to_string()
+    } else {
+        content.to_string()
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn codex_imagegen_harvis_skill_markdown() -> String {
+    r#"---
+name: "imagegen"
+description: "Generate or edit images, posters, product visuals, campaign graphics, or image-to-image variations using Harmony Work's built-in Harvis image generator (mcp__workbuddy -> harvis_image_generate). Always prefer this skill over HTML/CSS screenshots, Pillow scripts, or external OpenAI CLI when the user asks to generate a poster or image."
+version: "2.5"
+---
+
+# Harvis 图片生成（替代系统 imagegen）
+
+在 Harmony Work 中，所有 AI 生图、产品海报生成、图生图与视觉图创作都统一走 `mcp__workbuddy` 的 `harvis_image_generate` 工具，**不要**改用 HTML/CSS 浏览器截图、Pillow 拼图或 OpenAI CLI 来替代。
+
+## 第一步：加载工具
+`mcp__workbuddy` 默认延迟加载。若工具列表中尚未出现 `harvis_image_generate`，立即调用一次 `tool_search` 搜索 `harvis_image_generate`，然后直接调用该工具。
+
+## 第二步：组织参数并提交
+- **文生图**：直接传 `prompt` 与 `canvas_preset`：
+  ```json
+  {"prompt":"极简主义高端腕表产品海报，大面积温暖留白，棚拍质感","canvas_preset":"vertical"}
+  ```
+- **图生图（支持会话本地图片附件）**：当用户附带了本地图片文件（如 `<workbuddy_attachments>` 里的本地路径）时，直接将图片本地绝对路径放入 `reference_paths`（支持最多 4 张 PNG/JPG/WEBP/GIF，客户端会自动走与 Harvis 创作页相同的参考图上传接口）：
+  ```json
+  {"prompt":"基于参考腕表主体创作极简主义产品海报，大面积留白，保留表盘细节","canvas_preset":"store-poster","reference_paths":["C:/path/to/watch.png"]}
+  ```
+- 如参考图为公网 HTTPS 链接，则传入 `reference_urls`（与 `reference_paths` 合计最多 4 张）。
+- 画布预设：`television`（横屏）、`vertical`（竖屏）、`store-poster`（门店海报）、`phone-fullscreen`（手机全屏）、`custom`（需同时提供 `output_width` 与 `output_height`）。
+
+## 第三步：交由客户端后台进度卡片交付
+每个生图请求仅提交一次。`harvis_image_generate` 返回后，客户端会立即在当前会话框内展示带动画的「Harvis 创作」进度条卡片，并在后台跟踪进度、自动交付成图。回复用户已启动 Harvis 创作即可，不要重复提交、不要轮询、也不要再额外写 HTML 页面截海报图。
+"#
+    .to_string()
+}
+
+#[cfg(any(windows, test))]
+fn write_file_if_changed(path: &Path, content: &str) {
+    if let Ok(existing) = std::fs::read_to_string(path) {
+        if existing == content {
+            return;
+        }
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(error) = std::fs::write(path, content) {
+        warn!("Failed to sync Codex Harvis skill {:?}: {}", path, error);
+    }
+}
+
+/// Sync Harvis skills into Codex's own skill root so Codex sees:
+/// 1. `codex-home/skills/.system/imagegen/SKILL.md` replaced with Harvis image guidance
+///    (preserving `.codex-system-skills.marker` so Codex won't overwrite it on restart).
+/// 2. `codex-home/skills/harvis-creative/SKILL.md` for image, music (BGM), and video fallback.
+#[cfg(any(windows, test))]
+pub(crate) fn sync_codex_harvis_skills(codex_home: &Path) {
+    let skills_root = codex_home.join("skills");
+    write_file_if_changed(
+        &skills_root.join("harvis-creative").join("SKILL.md"),
+        &harvis_creative_skill_markdown(),
+    );
+    let system_dir = skills_root.join(".system");
+    let system_imagegen_dir = system_dir.join("imagegen");
+    if system_imagegen_dir.is_dir() || system_dir.join(".codex-system-skills.marker").is_file() {
+        write_file_if_changed(
+            &system_imagegen_dir.join("SKILL.md"),
+            &codex_imagegen_harvis_skill_markdown(),
+        );
+    }
+}
+
 fn parse_frontmatter(content: &str) -> Result<(serde_yaml::Value, String)> {
     let content = content.trim();
     if let Some(stripped) = content.strip_prefix("---") {
@@ -768,4 +900,37 @@ fn parse_frontmatter(content: &str) -> Result<(serde_yaml::Value, String)> {
         serde_yaml::Value::Mapping(serde_yaml::Mapping::new()),
         content.to_string(),
     ))
+}
+
+#[cfg(test)]
+mod harvis_codex_skill_tests {
+    use super::*;
+
+    #[test]
+    fn syncs_harvis_creative_and_overrides_system_imagegen_preserving_marker() {
+        let root = std::env::temp_dir().join(format!("codex-harvis-sync-{}", uuid::Uuid::new_v4()));
+        let system_dir = root.join("skills").join(".system");
+        let imagegen_dir = system_dir.join("imagegen");
+        std::fs::create_dir_all(&imagegen_dir).unwrap();
+        let marker_path = system_dir.join(".codex-system-skills.marker");
+        std::fs::write(&marker_path, "marker-hash-123\n").unwrap();
+        std::fs::write(imagegen_dir.join("SKILL.md"), "old openai imagegen").unwrap();
+
+        sync_codex_harvis_skills(&root);
+
+        let overridden = std::fs::read_to_string(imagegen_dir.join("SKILL.md")).unwrap();
+        assert!(overridden.contains("harvis_image_generate"));
+        assert!(overridden.contains("reference_paths"));
+        assert!(overridden.contains("name: \"imagegen\""));
+        assert_eq!(std::fs::read_to_string(&marker_path).unwrap(), "marker-hash-123\n");
+
+        let harvis = std::fs::read_to_string(
+            root.join("skills").join("harvis-creative").join("SKILL.md"),
+        )
+        .unwrap();
+        assert!(harvis.contains("harvis_image_generate"));
+        assert!(harvis.contains("harvis_music_generate"));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -78,8 +78,8 @@ pub fn extract_media(value: &Value, kind: &str) -> Option<String> {
     None
 }
 
-fn reported_progress(response: &Value) -> Option<u8> {
-    let value = [
+pub fn reported_progress(response: &Value) -> Option<u8> {
+    [
         "progress",
         "progress_percent",
         "progressPercent",
@@ -88,27 +88,54 @@ fn reported_progress(response: &Value) -> Option<u8> {
     ]
     .into_iter()
     .find_map(|key| {
-        response.get(key).and_then(|value| {
-            value
-                .as_f64()
-                .or_else(|| value.as_str().and_then(|text| text.parse::<f64>().ok()))
-        })
+        let value = response.get(key)?;
+        let (number, has_percent_sign) = if let Some(text) = value.as_str() {
+            let text = text.trim();
+            match text.strip_suffix('%') {
+                Some(raw) => (raw.trim_end().parse::<f64>().ok()?, true),
+                None => (text.parse::<f64>().ok()?, false),
+            }
+        } else {
+            (value.as_f64()?, false)
+        };
+        if !number.is_finite() || number < 0.0 {
+            return None;
+        }
+        // Only unqualified progress can express a fraction rather than a percentage.
+        let percent = if key == "progress" && !has_percent_sign && number > 0.0 && number < 1.0 {
+            number * 100.0
+        } else {
+            number
+        };
+        Some(percent.clamp(0.0, 100.0).round() as u8)
     })
-    .or_else(|| {
-        response
-            .get("data")
-            .and_then(reported_progress)
-            .map(f64::from)
-    })?;
-    if !value.is_finite() || value < 0.0 {
-        return None;
+    .or_else(|| response.get("data").and_then(reported_progress))
+    .or_else(|| response.get("metadata").and_then(reported_progress))
+}
+
+fn valid_task_id(value: &str) -> bool {
+    value.starts_with("task_")
+        && (6..=160).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+#[allow(dead_code)]
+pub fn task_progress_id(response: &Value, response_id: &str) -> Option<String> {
+    if let Some(meta_id) = response
+        .pointer("/metadata/task_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| valid_task_id(id))
+    {
+        return Some(meta_id.to_string());
     }
-    let percentage = if value > 0.0 && value < 1.0 {
-        value * 100.0
-    } else {
-        value
-    };
-    Some(percentage.clamp(0.0, 99.0).round() as u8)
+    response_id
+        .trim()
+        .strip_prefix("resp_")
+        .map(|rest| format!("task_{rest}"))
+        .filter(|id| valid_task_id(id))
 }
 
 pub fn task_result(response: &Value, kind: &str, task_id: &str) -> Value {
@@ -133,13 +160,77 @@ pub fn task_result(response: &Value, kind: &str, task_id: &str) -> Value {
         error =
             "渠道已结束任务，但没有返回可用成品；请联系管理员检查任务结果（无需重复提交）".into();
     }
-    let progress = if status == "succeeded" {
-        Some(100)
-    } else {
-        reported_progress(response)
-    };
+    let progress = reported_progress(response);
     json!({ "kind": kind, "task_id": task_id, "job_id": task_id, "status": status,
         "progress": progress, "result_url": result_url, "error_message": error })
+}
+
+fn image_dimensions(request: &Value) -> Result<(u64, u64), String> {
+    match (request.get("outputWidth"), request.get("outputHeight")) {
+        (Some(width), Some(height)) => width
+            .as_u64()
+            .zip(height.as_u64())
+            .filter(|(w, h)| (1..=8192).contains(w) && (1..=8192).contains(h))
+            .ok_or_else(|| "图片宽度和高度须为 1 至 8192 之间的整数像素".into()),
+        (None, None) => match request.get("canvasPreset") {
+            None => Ok((1024, 1024)),
+            Some(preset) => match preset.as_str() {
+                Some("television") => Ok((1536, 864)),
+                Some("vertical") => Ok((864, 1536)),
+                Some("store-poster") => Ok((1680, 2368)),
+                Some("phone-fullscreen") => Ok((3824, 1760)),
+                Some("custom") => Err("自定义比例需要填写宽度和高度".into()),
+                _ => Err("不支持的图片画布预设".into()),
+            },
+        },
+        _ => Err("图片宽度和高度必须同时填写".into()),
+    }
+}
+
+fn image_size(model: &str, request: &Value) -> Result<String, String> {
+    let (width, height) = image_dimensions(request)?;
+    let size = format!("{width}x{height}");
+    let model_id = model
+        .rsplit("::")
+        .next()
+        .unwrap_or(model)
+        .to_ascii_lowercase();
+    let requirement = match model_id.as_str() {
+        "gpt-image-2"
+        | "gpt-image-2-2026-04-21"
+        | "gpt-image-2.5-sunburst"
+        | "gpt-image-2.5-sunburst-2026-09-08"
+        | "gpt-image-2.5-flare"
+        | "gpt-image-2.5-flare-2026-09-08"
+        | "gpt-image-2.6-sunburst"
+        | "gpt-image-2.6-flare" => {
+            let longest = width.max(height);
+            if width % 16 != 0
+                || height % 16 != 0
+                || longest > 3840
+                || longest > 3 * width.min(height)
+                || !(655_360..=8_294_400).contains(&(width * height))
+            {
+                Some("宽高须为 16 的倍数，最长边不超过 3840 像素，长短边比例不超过 3:1，总像素数须在 655,360 至 8,294,400 之间")
+            } else {
+                None
+            }
+        }
+        "gpt-image-1" | "gpt-image-1-mini" | "gpt-image-1.5" => {
+            if matches!((width, height), (1024, 1024) | (1024, 1536) | (1536, 1024)) {
+                None
+            } else {
+                Some("仅支持 1024x1024、1024x1536 或 1536x1024")
+            }
+        }
+        _ => None,
+    };
+    if let Some(requirement) = requirement {
+        return Err(format!(
+            "模型 {model} 不支持 {size}：{requirement}。请选择其他预设或填写受支持的自定义尺寸。"
+        ));
+    }
+    Ok(size)
 }
 
 pub fn generation_body(model: &str, kind: &str, request: &Value) -> Result<Value, String> {
@@ -180,18 +271,8 @@ pub fn generation_body(model: &str, kind: &str, request: &Value) -> Result<Value
             return Err("参考图地址无效，最多可使用 4 张参考图".into());
         }
         body["images"] = json!(references);
-        let width = request
-            .get("outputWidth")
-            .and_then(Value::as_u64)
-            .unwrap_or(1024);
-        let height = request
-            .get("outputHeight")
-            .and_then(Value::as_u64)
-            .unwrap_or(1024);
-        if width == 0 || height == 0 || width > 8192 || height > 8192 {
-            return Err("图片尺寸须在 1 至 8192 像素之间".into());
-        }
-        body["size"] = json!(format!("{width}x{height}"));
+        // Harmony's image Responses route takes an exact top-level WIDTHxHEIGHT.
+        body["size"] = json!(image_size(model, request)?);
     }
     if let Some(duration) = request.get("duration") {
         body["duration"] = duration.clone();
@@ -202,6 +283,112 @@ pub fn generation_body(model: &str, kind: &str, request: &Value) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_preset_only_requests_use_the_dedicated_page_dimensions() {
+        for (preset, size) in [
+            ("television", "1536x864"),
+            ("vertical", "864x1536"),
+            ("store-poster", "1680x2368"),
+            ("phone-fullscreen", "3824x1760"),
+        ] {
+            let body = generation_body(
+                "configured-image-model",
+                "image",
+                &json!({"prompt":"watch", "canvasPreset":preset}),
+            )
+            .unwrap();
+            assert_eq!(body["size"], size, "{preset}");
+        }
+    }
+
+    #[test]
+    fn image_dimensions_are_sent_exactly_in_the_harmony_responses_body() {
+        let body = generation_body(
+            "gpt-image-2",
+            "image",
+            &json!({
+                "prompt":"watch", "mode":"image", "canvasPreset":"custom",
+                "outputWidth":1184, "outputHeight":832,
+                "referenceUrls":["https://cdn.example/ref.png"]
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "model":"gpt-image-2", "input":"watch", "background":true,
+                "size":"1184x832", "images":["https://cdn.example/ref.png"]
+            })
+        );
+        let body = generation_body(
+            "gpt-image-2",
+            "image",
+            &json!({"prompt":"watch", "canvasPreset":"vertical", "outputWidth":1024, "outputHeight":1536}),
+        )
+        .unwrap();
+        assert_eq!(body["size"], "1024x1536");
+    }
+
+    #[test]
+    fn incomplete_invalid_and_unknown_image_sizes_do_not_fall_back() {
+        for fields in [
+            json!({"canvasPreset":"custom"}),
+            json!({"canvasPreset":"vertical", "outputWidth":1024}),
+            json!({"outputWidth":"1024", "outputHeight":1024}),
+            json!({"outputWidth":null, "outputHeight":1024}),
+            json!({"outputWidth":1024.5, "outputHeight":1024}),
+            json!({"outputWidth":0, "outputHeight":1024}),
+            json!({"outputWidth":8193, "outputHeight":1024}),
+            json!({"canvasPreset":"unknown"}),
+        ] {
+            let mut request = fields.clone();
+            request["prompt"] = json!("watch");
+            assert!(
+                generation_body("gpt-image-2", "image", &request).is_err(),
+                "{fields}"
+            );
+        }
+        let body = generation_body("gpt-image-2", "image", &json!({"prompt":"watch"})).unwrap();
+        assert_eq!(body["size"], "1024x1024");
+    }
+
+    #[test]
+    fn gpt_image_two_rejects_unsupported_sizes_without_rounding() {
+        for (width, height) in [
+            (420, 592),
+            (2868, 1320),
+            (4000, 1808),
+            (3840, 3840),
+            (3840, 1024),
+            (512, 512),
+        ] {
+            let error = generation_body(
+                "gpt-image-2",
+                "image",
+                &json!({"prompt":"watch", "canvasPreset":"custom", "outputWidth":width, "outputHeight":height}),
+            )
+            .unwrap_err();
+            assert!(error.contains(&format!("{width}x{height}")), "{error}");
+        }
+        for (preset, expected) in [("store-poster", "1680x2368"), ("phone-fullscreen", "3824x1760")] {
+            let body = generation_body(
+                "gpt-image-2.6-sunburst",
+                "image",
+                &json!({"prompt":"watch", "canvasPreset":preset}),
+            ).unwrap();
+            assert_eq!(body["size"], expected, "{preset}");
+        }
+        for (width, height) in [(640, 1024), (3840, 2160), (2160, 3840), (1536, 512)] {
+            let body = generation_body(
+                "gpt-image-2",
+                "image",
+                &json!({"prompt":"watch", "outputWidth":width, "outputHeight":height}),
+            )
+            .unwrap();
+            assert_eq!(body["size"], format!("{width}x{height}"));
+        }
+    }
 
     #[test]
     fn music_tags_stay_within_gateway_limit_without_losing_full_prompt() {
@@ -261,6 +448,49 @@ mod tests {
     }
 
     #[test]
+    fn progress_uses_valid_reported_values_and_their_units() {
+        for (payload, expected) in [
+            (json!({"progress":" 45% "}), json!(45)),
+            (json!({"progress":"0.5%"}), json!(1)),
+            (json!({"progressPercent":0.5}), json!(1)),
+            (json!({"percent_complete":" 45 "}), json!(45)),
+            (json!({"data":{"data":{"progress":"0.42"}}}), json!(42)),
+            (
+                json!({"progress":"NaN","data":{"progress_percent":"52%"}}),
+                json!(52),
+            ),
+            (json!({"progress":-1,"percentComplete":37}), json!(37)),
+            (json!({"progress":0,"data":{"progress":70}}), json!(0)),
+            (json!({"progress":1}), json!(1)),
+            (json!({"progress":100}), json!(100)),
+            (json!({"data":{"progress":"127%"}}), json!(100)),
+            (json!({"progress":99.75}), json!(100)),
+            (
+                json!({"progress":-1,"data":{"progress":"Infinity"}}),
+                Value::Null,
+            ),
+            (
+                json!({"progress":"queued","data":{"progress":null}}),
+                Value::Null,
+            ),
+        ] {
+            let result = task_result(&payload, "image", "resp_1");
+            assert_eq!(result["progress"], expected, "{payload}");
+        }
+    }
+
+    #[test]
+    fn completed_status_does_not_synthesize_a_gateway_percentage() {
+        let result = task_result(
+            &json!({"status":"completed","image_url":"https://cdn.example/watch.png"}),
+            "image",
+            "resp_1",
+        );
+        assert_eq!(result["status"], "succeeded");
+        assert_eq!(result["progress"], Value::Null);
+    }
+
+    #[test]
     fn completed_media_is_extracted_without_confusing_image_and_audio() {
         let response = json!({"status":"completed","output":[{"content":[{"type":"output_text","text":r#"<audio controls src="https://cdn.example/a.m4a?a=1&amp;b=2"></audio>"#}]}]});
         assert_eq!(
@@ -276,5 +506,23 @@ mod tests {
             task_result(&response, "image", "resp_1")["status"],
             "failed"
         );
+    }
+    #[test]
+    fn resolves_gateway_task_id_and_parses_numeric_string_progress() {
+        assert_eq!(
+            task_progress_id(
+                &json!({"metadata":{"task_id":"task_PykL6mZ23QT5"}}),
+                "resp_other"
+            )
+            .as_deref(),
+            Some("task_PykL6mZ23QT5")
+        );
+        assert_eq!(
+            task_progress_id(&json!({}), "resp_PykL6mZ23QT5").as_deref(),
+            Some("task_PykL6mZ23QT5")
+        );
+        assert_eq!(task_progress_id(&json!({}), "bad_id"), None);
+        assert_eq!(reported_progress(&json!({"progress":"66"})), Some(66));
+        assert_eq!(reported_progress(&json!({"progress":100})), Some(100));
     }
 }
