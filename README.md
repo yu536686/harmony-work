@@ -6,16 +6,16 @@
 
 **让 AI 不只回答问题，还能在项目、文档、创作、工具与 IM 会话中完成工作。**
 
-[![Version](https://img.shields.io/badge/source-2.2.0-7654E8?style=flat-square)](https://www.harmonywork.com.cn/)
+[![Version](https://img.shields.io/badge/source-2.2.1-7654E8?style=flat-square)](https://www.harmonywork.com.cn/)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](#windows-安装)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20Preview-000000?style=flat-square&logo=apple&logoColor=white)](#macos-预览版)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-000000?style=flat-square&logo=apple&logoColor=white)](#macos-正式版)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
 [![React](https://img.shields.io/badge/React-18-149ECA?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
 [![Rust](https://img.shields.io/badge/Rust-stable-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
 [![Codex](https://img.shields.io/badge/Agent-Codex%20Harness-111111?style=flat-square)](https://github.com/openai/codex)
 
-[下载 Windows 版](https://www.harmonywork.com.cn/workbuddy#download) · [下载 macOS 预览版](https://download.harmonywatch.cn/releases/Harmony-Work-2.1.0-macos-arm64-offline.dmg) · [功能概览](#功能概览) · [Windows 安装](#windows-安装) · [macOS 预览版](#macos-预览版) · [源码构建](#从源码构建) · [常见问题](#常见问题)
+[下载 Windows 版](https://www.harmonywork.com.cn/workbuddy#download) · [下载 macOS 版](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.1-macos-arm64-offline.dmg) · [功能概览](#功能概览) · [Windows 安装](#windows-安装) · [macOS 正式版](#macos-正式版) · [源码构建](#从源码构建) · [常见问题](#常见问题)
 
 </div>
 
@@ -23,7 +23,7 @@
 
 ## 项目简介
 
-Harmony Work 是一款桌面 AI Agent 工作台，提供 Windows 稳定版和 Apple Silicon Mac 预览版。它将对话、项目、任务、文件、长期记忆、技能、创作工具、办公文档和即时通讯整合到同一套工作流中，让模型能够理解目标、调用工具、请求批准、持续执行并交付可下载的成果。
+Harmony Work 是一款桌面 AI Agent 工作台，提供 Windows 稳定版和 Apple Silicon Mac 正式版。它将对话、项目、任务、文件、长期记忆、技能、创作工具、办公文档和即时通讯整合到同一套工作流中，让模型能够理解目标、调用工具、请求批准、持续执行并交付可下载的成果。
 
 主会话由 **Codex app-server** 驱动，无人值守任务通过 **Codex exec** 执行；Harvis、Office、技能、记忆、IM、交互确认与任务规划等业务能力由独立的 **WorkBuddy MCP Host** 提供。界面继续负责项目与会话管理、Todo、活动记录、权限审批和成果展示。
 
@@ -37,7 +37,7 @@ Harmony Work 是一款桌面 AI Agent 工作台，提供 Windows 稳定版和 Ap
 | **项目与会话** | 按项目目录组织会话，保存上下文、工作区、文件引用和 Codex Thread 映射。 |
 | **手机与桌面协作** | 同一账号扫码配对手机与桌面客户端，同步手机会话并承接远程任务。Mac 1.1.2 内部版使用 AppKit 配对窗口。 |
 | **任务规划与交互确认** | 复杂多步骤任务自动呈现中文阶段规划卡片（支持 `update_task_plan` MCP 工具及 ≥3 步自动归类）；支持执行中插话引导与 `ask_user` 方案确认卡片。 |
-| **Harvis AI 创作** | 提供图片与音乐创作页面，支持参考图、提示词助手、任务进度、结果预览与下载。 |
+| **Harvis AI 创作** | 提供账号级统一图片、音乐与视频创作队列，支持会话内 AI 生图与本地附件图生图（大图自动压缩）、动画进度条卡片实时百分比同步、步骤中文化提示与成品预览下载。 |
 | **Office 成果生成** | 通过 Artifact Runtime 创建并验证 Word、PowerPoint 和 Excel 文件，生成后直接进入成果区。 |
 | **技能与 MCP** | 浏览多个技能市场渠道，查看已安装版本、下载与安装进度，并可更新、打开目录或卸载技能。 |
 | **长期记忆** | 记忆页面集成于设置，支持私密与企微群聊共享分层、语义向量检索与对话后自动整理（Dream），并可手动增删改查与一键补建向量索引。 |
@@ -87,16 +87,16 @@ flowchart LR
 
 正式发布的全量包使用 WPF 安装界面，内置 Tauri 应用、离线 WebView2、Node.js、Python 嵌入式运行时、PortableGit、WeCom CLI、浏览器与桌面自动化组件，以及 Harmony Cut 的 Python 依赖。私有运行时不会覆盖系统环境；Python 无须通过系统 MSI 安装。企业微信授权、账号登录和模型 API Key 仍需由用户自行配置。
 
-当前源码版本为 `2.2.0`，Windows 提供正式全量离线包和轻量更新包（兼容 `2.0.0` 运行时基线）；macOS 下载保持独立发布。构建产物与独立深度卸载器不纳入 Git 仓库。
+当前源码版本为 `2.2.1`，Windows 与 macOS 同步发布正式版（Windows 提供全量离线包与兼容 `2.0.0` 运行时基线的轻量更新包，macOS 提供 Apple Silicon 离线 DMG 与在线更新包）。构建产物与独立深度卸载器不纳入 Git 仓库。
 
-本版全面升级 Spatial Studio 视觉体验，新增中文多步骤任务规划卡片、执行中插话引导合并展示与 `ask_user` 方案确认卡片，重构新一代长期记忆与语义向量整理机制，升级企业微信群聊分身与每渠道独立会话 `/new`，并下线旧版团队/锦鲤协作系统。发布范围与校验值见 [2.2.0 发布记录](docs/releases/windows-2.2.0.md)。
+本版重点升级 Harvis AI 创作体验，新增会话内 AI 生图/本地附件图生图（支持大图自动压缩防 413）、动画进度条卡片与中转站实时百分比同步、Harvis 执行步骤中文化提示，以及账号级 Harvis 统一模型与创作队列管理，并同步完善技能市场与 Windows/macOS 双端纯白浅色工作台体验。
 
 ### 1. 下载安装包
 
 从 [Harmony Work 官网](https://www.harmonywork.com.cn/workbuddy#download) 下载 Windows x64 安装包。官网入口会跳转至腾讯云 CDN，当前文件为：
 
-- [2.2.0 修订版全量离线安装包](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.0-r2-x64-setup.exe)：首次安装或运行环境不完整时使用。
-- [2.2.0 修订版轻量更新包](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.0-x64-light-r2.exe)：需要已有兼容的 Windows 完整安装，复用已安装的运行环境。已安装原 2.2.0 的用户需手动下载安装修订版。
+- [2.2.1 正式版全量离线安装包](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.1-x64-setup.exe)（933,826,097 字节，SHA-256 `a274dbad8fd8dbbb50e0d61ce9bcf84b091dc0e1045318bdcb310fd4c1862e0c`）：首次安装或运行环境不完整时使用。
+- [2.2.1 正式版轻量更新包](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.1-x64-light.exe)（19,811,657 字节，SHA-256 `f738bf0304a5bf963cffdf1135dc7826499793c5fb531e82efdae1c35a0a3608`）：需要已有兼容的 Windows 完整安装，复用已安装的运行环境；旧版客户端也可直接通过正式通道在线更新。
 
 需要核对文件完整性时，在安装包所在目录运行：
 
@@ -254,27 +254,27 @@ target\x86_64-pc-windows-msvc\release\bundle\msi\
 
 脚本校验离线载荷、构建 Tauri NSIS 内层安装包，再生成 WPF 外层安装器。最终文件位于 `release\full\Harmony-Work-<version>-x64-setup.exe`。构建与安装细节见 [安装器说明](installer/README.md)。运行时载荷和打包产物不提交到 Git。
 
-## macOS 预览版
+## macOS 正式版
 
-### 1.1.2 R2 预览版
+### 2.2.1 正式版
 
-`1.1.2` 在独立 Mac 检出目录中整合 Windows 1.1.2 的共享业务能力，不改 Windows 构建目录。新增手机协作原生配对窗口、统一记忆与升级前 SQLite 快照、原生更新窗口及应用包失败回滚；保留现有 AppKit 外壳、980px 最小宽度和 Mac 桌面工具。
+`2.2.1` 正式版在保持原生 Liquid Glass 侧边栏、纯白浅色主画布和 AppKit 外壳的基础上，全面同步 Windows `2.2.1` 的 Harvis 统一账号创作队列、会话内 AI 生图与本地附件图生图、动画进度条卡片实时百分比同步、Harvis 步骤中文化展示及技能市场管理能力。
 
-离线载荷包含 Node.js、Git、Python、WeCom CLI、FFmpeg 和 Harmony Cut 所需的锁定 Python 依赖，不覆盖系统环境。手机配对、模型服务和企业微信仍需要用户账号或官方授权，不代表这些云服务可离线使用。
+离线载荷包含 Node.js 24.18.0、Git 2.54.0、Python 3.12.12、WeCom CLI 0.1.9、FFmpeg 和 Harmony Cut 所需的锁定 Python 依赖，不覆盖系统环境。手机配对、模型服务和企业微信仍需要用户账号或官方授权，不代表这些云服务可离线使用。
 
-官网和腾讯云 CDN 已于 2026-10-24 更新为 `1.1.2 R2` 离线预览包，修复旧版数据库升级时的启动崩溃；仍仅建议内部测试。Mac 在线更新清单尚未发布，请下载 DMG 手动安装。更新流程在本地校验应用归档、可信下载域名与 minisign 签名；无可用发布清单时应明确报错，不会显示虚假的“已是最新版本”。完整实现与验证记录见 [Mac 1.1.2 实施记录](docs/superpowers/plans/2026-10-23-macos-1.1.2-upgrade.md)。
+官网和腾讯云 CDN 已发布 `2.2.1` 正式离线 DMG 及在线更新清单（`updates/macos/aarch64/stable.json`）。在线更新流程在本地校验应用归档、可信下载域名与 Ed25519 minisign 签名，并在异常时支持应用包回滚。
 
-### 公开预览包
+### 正式离线包
 
-macOS 版目前提供 Apple Silicon（arm64）预览包，最低系统版本为 macOS 13.5。Intel Mac 暂不支持；macOS 的功能适配和完整回归仍在进行中，与 Windows 版的功能不完全一致。
+macOS 版目前提供 Apple Silicon（arm64）安装包，最低系统版本为 macOS 13.5，暂不支持 Intel Mac。
 
-从 [Harmony Work 官网下载 macOS 预览版](https://www.harmonywork.com.cn/workbuddy#download)，或直接从 [腾讯云 CDN 下载](https://download.harmonywatch.cn/releases/Harmony-Work-2.1.0-macos-arm64-offline.dmg)。当前文件为 `Harmony-Work-1.1.2-macos-arm64-offline-r2.dmg`，大小为 601,997,432 字节（574.1 MB），SHA-256：
+从 [Harmony Work 官网下载 macOS 版](https://www.harmonywork.com.cn/workbuddy#download)，或直接从 [腾讯云 CDN 下载](https://download.harmonywatch.cn/releases/Harmony-Work-2.2.1-macos-arm64-offline.dmg)。当前文件为 `Harmony-Work-2.2.1-macos-arm64-offline.dmg`，大小为 662,751,470 字节（632.0 MB），SHA-256：
 
 ```text
-6f72dd0ae1224c76359fc639f75538aa3647cd686f001052f8522359c14869a8
+2fc08e75cdaf17b59df1fa9cb78683f8a10c170054806d8080a5938d8745adca
 ```
 
-该预览包尚未进行 Apple Developer ID 签名和公证。首次打开时，macOS 可能提示无法验证开发者；请先确认文件来自 Harmony Work 官网并核对 SHA-256，再按组织的设备安全策略决定是否运行。不要为安装此预览版关闭 Gatekeeper。
+该安装包尚未进行 Apple Developer ID 签名和公证。首次打开时，macOS 可能提示无法验证开发者；请先确认文件来自 Harmony Work 官网并核对 SHA-256，再按组织的设备安全策略决定是否运行。不要为安装此应用关闭 Gatekeeper。
 
 桌面操控首次使用时，需要用户在“系统设置 → 隐私与安全性”中授予辅助功能和屏幕录制权限；安装包不能代为授权。
 
@@ -375,7 +375,7 @@ npm run test:artifact-runtime
 
 ## 版本与反馈
 
-- 当前源码版本：`1.1.4`；公开安装包版本以 [官网](https://www.harmonywork.com.cn/workbuddy#download) 为准。
+- 当前源码版本：`2.2.1`；公开安装包版本以 [官网](https://www.harmonywork.com.cn/workbuddy#download) 为准。
 - 问题反馈：[GitHub Issues](https://github.com/yu536686/harmony-work/issues)
 
 ---
