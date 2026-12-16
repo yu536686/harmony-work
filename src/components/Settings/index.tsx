@@ -201,7 +201,7 @@ interface SettingsProps {
 export default function Settings({ theme, setTheme, initialSection, onOpenTools }: SettingsProps) {
   const { t } = useTranslation();
   const dispatch = useDispatch();
-  const isWindows = navigator.userAgent.includes("Windows");
+  const supportsManagedHarvis = /(Windows|Macintosh|Mac OS X)/i.test(navigator.userAgent);
   const { settings } = useSelector((s: RootState) => s.settings);
   const [form, setForm] = useState<SettingsData>({ ...DEFAULT_SETTINGS });
   const baseline = useRef<SettingsData>({ ...DEFAULT_SETTINGS });
@@ -1345,15 +1345,15 @@ export default function Settings({ theme, setTheme, initialSection, onOpenTools 
             </div>
           )}
 
-          {isWindows && <HarvisModelSettings visible={activeSection === "model-api"} />}
+          {supportsManagedHarvis && <HarvisModelSettings visible={activeSection === "model-api"} />}
 
           {form.provider === "harmony" && (
             <div className="form-group">
-              <label className="label">{isWindows ? "Harvis 语音合成" : "Harvis 创作模型"}</label>
+              <label className="label">{supportsManagedHarvis ? "Harvis 语音合成" : "Harvis 创作模型"}</label>
               <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
                 选择后，Harvis 创作将使用当前 Harmony 账号的个人 API Key 调用对应模型。
               </p>
-              {(isWindows ? (["tts"] as const) : (["image", "video", "music", "tts"] as const)).map((kind) => {
+              {(supportsManagedHarvis ? (["tts"] as const) : (["image", "video", "music", "tts"] as const)).map((kind) => {
                 const field = ({
                   image: "harvis_image_model",
                   video: "harvis_video_model",

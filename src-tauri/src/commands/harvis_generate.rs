@@ -27,7 +27,7 @@ async fn response_json(response: reqwest::Response) -> Result<Value, String> {
 }
 #[tauri::command]
 pub async fn harvis_generate(state: State<'_, AppState>, request: Value) -> Result<Value, String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if matches!(value_str(&request, "kind"), Some("image" | "music" | "video")) {
         return super::harvis_jobs::enqueue_page(&state, request).await;
     }

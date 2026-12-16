@@ -222,8 +222,8 @@ fn gateway_error(status: reqwest::StatusCode) -> String {
 
 #[tauri::command]
 pub async fn harvis_account_options(state: State<'_, AppState>) -> Result<Value, String> {
-    if !cfg!(windows) {
-        return Err("此设置目前仅适用于 Windows。".into());
+    if !cfg!(any(windows, target_os = "macos")) {
+        return Err("此设置目前仅适用于桌面端（Windows / macOS）。".into());
     }
     let credential = Credential::load().await?;
     let models = catalog(&credential).await?;
@@ -245,7 +245,7 @@ pub async fn harvis_set_model(
     kind: String,
     model: String,
 ) -> Result<(), String> {
-    if !cfg!(windows) || !KINDS.contains(&kind.as_str()) {
+    if !cfg!(any(windows, target_os = "macos")) || !KINDS.contains(&kind.as_str()) {
         return Err("不支持该创作类型。".into());
     }
     let credential = Credential::load().await?;
@@ -281,8 +281,8 @@ pub async fn windows_harvis_jobs(
     state: State<'_, AppState>,
     session_id: Option<String>,
 ) -> Result<Value, String> {
-    if !cfg!(windows) {
-        return Err("此任务队列目前仅适用于 Windows。".into());
+    if !cfg!(any(windows, target_os = "macos")) {
+        return Err("此任务队列目前仅适用于桌面端（Windows / macOS）。".into());
     }
     let (generation, owner) = active_harvis_account().await?;
     let db = state.db.lock().await;
@@ -303,7 +303,7 @@ pub async fn windows_harvis_feedback(
     adopted: Option<bool>,
     rating: Option<u8>,
 ) -> Result<(), String> {
-    if !cfg!(windows) || rating.is_some_and(|n| !(1..=5).contains(&n)) {
+    if !cfg!(any(windows, target_os = "macos")) || rating.is_some_and(|n| !(1..=5).contains(&n)) {
         return Err("作品评分无效。".into());
     }
     let (generation, owner) = active_harvis_account().await?;
@@ -333,8 +333,8 @@ pub async fn windows_harvis_save_to_workspace(
     session_id: String,
     task_id: String,
 ) -> Result<(), String> {
-    if !cfg!(windows) {
-        return Err("此操作目前仅适用于 Windows。".into());
+    if !cfg!(any(windows, target_os = "macos")) {
+        return Err("此操作目前仅适用于桌面端（Windows / macOS）。".into());
     }
     let (generation, owner) = active_harvis_account().await?;
     let db = state.db.lock().await;

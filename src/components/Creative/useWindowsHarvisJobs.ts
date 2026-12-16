@@ -5,7 +5,7 @@ import type { WindowsHarvisTask } from "../../services/tauri/creative";
 import { captureMarketingSession, isCurrentMarketingSession, subscribeMarketingSession } from "../../services/tauri/marketing";
 
 export function supportsWindowsHarvisJobs() {
-  return /Windows/i.test(globalThis.navigator?.userAgent ?? "") && isTauri();
+  return /(Windows|Macintosh|Mac OS X)/i.test(globalThis.navigator?.userAgent ?? "") && isTauri();
 }
 
 export function useWindowsHarvisJobs(enabled: boolean, sessionId?: string) {

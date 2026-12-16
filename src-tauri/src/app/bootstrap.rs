@@ -1045,7 +1045,7 @@ fn run_impl() {
                 });
             }
 
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             commands::harvis_jobs::start_worker(state.clone());
 
 

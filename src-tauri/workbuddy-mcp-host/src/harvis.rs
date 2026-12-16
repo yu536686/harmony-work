@@ -16,7 +16,7 @@ pub(crate) fn handles(name: &str) -> bool {
             | "harvis_music_generate"
             | "harvis_job_status"
             | "harvis_save_result"
-    ) || (cfg!(windows) && name == "harvis_video_generate")
+    ) || (cfg!(any(windows, target_os = "macos")) && name == "harvis_video_generate")
 }
 
 pub(crate) fn tool_definitions() -> Vec<Value> {
@@ -71,7 +71,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
             "annotations":{"title":"保存 Harvis 成品","readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true}
         }),
     ];
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         tools.truncate(2);
         tools[0]["description"] = json!("Generate or edit images, posters, product visuals, and image-to-image variations via Harvis. Supports text-to-image (prompt only) and image-to-image with local attached file paths via reference_paths (up to 4 PNG/JPG/WEBP/GIF files) or public reference_urls. Queues the task in Harmony Work using the signed-in Harmony account's selected image model, displays an animated Harvis progress card in chat, and delivers the final image automatically. Do not submit again to check status.");
         tools[1]["description"] = json!("Generate instrumental music or background music (BGM) via Harvis. Queues the task in Harmony Work using the signed-in Harmony account's selected music model, displays an animated Harvis progress card in chat, and delivers the final audio automatically. Do not submit again to check status.");
@@ -87,7 +87,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
 }
 
 pub(crate) async fn call(context: &HostContext, name: &str, arguments: &Value) -> Result<Value> {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         if serde_json::to_vec(arguments)?.len() > 7_500 {
             return Err(anyhow!("创作请求过长，请缩短提示词并使用参考图链接。"));
         }
@@ -96,7 +96,7 @@ pub(crate) async fn call(context: &HostContext, name: &str, arguments: &Value) -
             "harvis_music_generate" => { normalize_music_request(arguments)?; "music" }
             "harvis_video_generate" => { required_string(arguments, "prompt")?; "video" }
             "harvis_job_status" | "harvis_save_result" => {
-                return Err(anyhow!("Windows 客户端现在会在会话任务卡中更新进度并交付成品，无需另外调用此工具。"))
+                return Err(anyhow!("客户端现在会在会话任务卡中更新进度并交付成品，无需另外调用此工具。"))
             }
             _ => return Err(anyhow!("unknown Harvis tool: {name}")),
         };
@@ -921,7 +921,7 @@ mod tests {
         let music_desc = by_name("harvis_music_generate");
         assert!(music_desc.contains("music") && music_desc.contains("bgm"));
         assert_ne!(image_desc, music_desc);
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "macos")) {
             assert!(image_desc.contains("poster") && image_desc.contains("reference_paths"));
             assert!(by_name("harvis_video_generate").contains("video"));
         }

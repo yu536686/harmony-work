@@ -525,7 +525,7 @@ impl SkillLoader {
     fn ensure_harvis_creative_skill(&self) -> Result<()> {
         let skill_dir = self.skills_dir.join("harvis-creative");
         let skill_file = skill_dir.join("SKILL.md");
-        const HARVIS_SKILL_VERSION: &str = if cfg!(windows) { "2.5" } else { "2.3" };
+        const HARVIS_SKILL_VERSION: &str = if cfg!(any(windows, target_os = "macos")) { "2.5" } else { "2.3" };
         if let Ok(existing) = std::fs::read_to_string(&skill_file) {
             if existing.contains(&format!("version: \"{}\"", HARVIS_SKILL_VERSION)) {
                 return Ok(());
@@ -752,7 +752,7 @@ Harvis 工具使用客户端已配置的个人 Harmony API Key 和对应创作�
 
 任务成功后在回复中嵌入图片成品的 Markdown 图片链接（音乐则给播放/下载链接），并调用 `harvis_save_result` 选择 `workspace`，将成品存到当前会话工作区的 `marketing-assets` 目录，给出本地路径。新的 Harmony Responses 任务不能直接用 `material_library` 归档；如需进入素材库，先保存到工作区再由用户导入。
 "#;
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         r#"---
 name: harvis-creative
 description: Use whenever the user asks to generate or edit images, posters, campaign visuals, product visuals, background music (BGM), or videos via Harmony Work's Harvis MCP tools (harvis_image_generate, harvis_music_generate, harvis_video_generate).
@@ -816,7 +816,7 @@ triggers:
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn codex_imagegen_harvis_skill_markdown() -> String {
     r#"---
 name: "imagegen"
@@ -849,7 +849,7 @@ version: "2.5"
     .to_string()
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn write_file_if_changed(path: &Path, content: &str) {
     if let Ok(existing) = std::fs::read_to_string(path) {
         if existing == content {
@@ -868,7 +868,7 @@ fn write_file_if_changed(path: &Path, content: &str) {
 /// 1. `codex-home/skills/.system/imagegen/SKILL.md` replaced with Harvis image guidance
 ///    (preserving `.codex-system-skills.marker` so Codex won't overwrite it on restart).
 /// 2. `codex-home/skills/harvis-creative/SKILL.md` for image, music (BGM), and video fallback.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn sync_codex_harvis_skills(codex_home: &Path) {
     let skills_root = codex_home.join("skills");
     write_file_if_changed(

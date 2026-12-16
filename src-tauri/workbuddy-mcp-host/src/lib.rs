@@ -1019,7 +1019,7 @@ mod tests {
         assert!(names.contains(&"spreadsheet_artifact"));
         assert!(names.contains(&"harvis_image_generate"));
         assert!(names.contains(&"harvis_music_generate"));
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "macos")) {
             assert!(names.contains(&"harvis_video_generate"));
             assert!(!names.contains(&"harvis_job_status"));
             assert!(!names.contains(&"harvis_save_result"));

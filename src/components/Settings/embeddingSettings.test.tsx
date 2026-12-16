@@ -194,12 +194,24 @@ describe("Settings Harvis models", () => {
     expect(mocks.save).not.toHaveBeenCalled();
   });
 
-  it("keeps the legacy Harmony Harvis controls on macOS", async () => {
+  it("uses the unified account-scoped Harvis controls and TTS section on macOS", async () => {
+    localStorage.setItem("workbuddy.marketingUser", JSON.stringify({ id: "mac-owner", approvalStatus: "active" }));
+    mocks.invoke.mockImplementation((cmd: string) => {
+      if (cmd === "harvis_account_options") {
+        return Promise.resolve({
+          userId: "mac-owner",
+          models: [{ id: "harmony-image", label: "Harmony Image", kind: "image" }],
+          selections: { image: "harmony-image", video: "", music: "" },
+        });
+      }
+      return Promise.resolve(false);
+    });
     renderSettings();
     await waitForCatalog();
-    const legacy = screen.getByText("Harvis 创作模型").parentElement!;
-    expect(within(legacy).getAllByRole("combobox")).toHaveLength(4);
-    expect(mocks.invoke).not.toHaveBeenCalledWith("harvis_account_options");
+    const image = screen.getByRole("combobox", { name: "生图" });
+    await waitFor(() => expect(image).toHaveValue("harmony-image"));
+    expect(mocks.invoke).toHaveBeenCalledWith("harvis_account_options");
+    expect(screen.getByText("Harvis 语音合成")).toBeVisible();
   });
 });
 

@@ -921,7 +921,7 @@ pub(crate) fn detect_reference_image_mime(bytes: &[u8], path: &Path) -> Option<&
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) async fn upload_creative_reference_file(
     raw_path: &str,
     expected_generation: u64,
